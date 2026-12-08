@@ -1,7 +1,18 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useEngineStore } from '../../state/store';
-import { SensorZoneConfig, SensorAlgorithm, LineCrossingDirection } from '../../state/types';
-import { SensorEngine } from '../../sensor/SensorEngine';
+import {
+  SensorZoneConfig,
+  SensorAlgorithm,
+  LineCrossingDirection,
+  ProximityTrackMode,
+  ProximityCrossDirection,
+  ProximityThresholdLine
+} from '../../state/types';
+import {
+  SensorEngine,
+  computePerspectiveProximity,
+  proximityToImageY
+} from '../../sensor/SensorEngine';
 import './SensorConfigModal.css';
 
 interface SensorConfigModalProps {
@@ -19,11 +30,15 @@ const COLOR_PALETTE = [
   '#ffffff'
 ];
 
+const THRESHOLD_LINE_COLORS = ['#ffe600', '#ff7700', '#00ff66', '#a100ff'];
+
 type HandleType =
   | 'line_p1' | 'line_p2' | 'line_mid'
   | 'circle_center' | 'circle_r_e' | 'circle_r_w' | 'circle_r_n' | 'circle_r_s'
   | 'rect_nw' | 'rect_ne' | 'rect_se' | 'rect_sw'
   | 'rect_n' | 'rect_s' | 'rect_e' | 'rect_w'
+  | 'prox_far' | 'prox_mid' | 'prox_near'
+  | 'prox_thresh_0' | 'prox_thresh_1' | 'prox_thresh_2' | 'prox_thresh_3'
   | 'body';
 
 export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
@@ -39,8 +54,12 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
   const activeDeviceId = sensorSystem?.deviceId || '';
 
   const [devices, setDevices] = useState<{ deviceId: string; label: string }[]>([]);
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [selectedSensorId, setSelectedSensorId] = useState<string | null>(null);
-  const [activeTool, setActiveTool] = useState<'select' | 'line' | 'rect' | 'circle'>('select');
+  const [activeTool, setActiveTool] = useState<'select' | 'line' | 'rect' | 'circle' | 'proximity'>('select');
+  const [showFgMask, setShowFgMask] = useState(true);
+  const [bgCountdown, setBgCountdown] = useState<number | null>(null);
+  const [, setUiTick] = useState(0);
 
   // Drawing and interaction state
   const [dragState, setDragState] = useState<{
@@ -57,32 +76,84 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animFrameRef = useRef<number | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
+  const backdropPointerDownRef = useRef(false);
 
-  // Load available camera devices
+  // Keep sidebar meters & BG status live while modal is open
   useEffect(() => {
     if (!isOpen) return;
-
-    const loadDevices = async () => {
-      try {
-        if (!navigator?.mediaDevices?.enumerateDevices) return;
-        const all = await navigator.mediaDevices.enumerateDevices();
-        const videoInputs = all
-          .filter(d => d.kind === 'videoinput')
-          .map((d, i) => ({
-            deviceId: d.deviceId,
-            label: d.label || `Camera ${i + 1}`
-          }));
-        setDevices(videoInputs);
-        if (!activeDeviceId && videoInputs.length > 0) {
-          setSensorSystemDevice(videoInputs[0].deviceId);
-        }
-      } catch (err) {
-        console.warn('Could not enumerate video devices:', err);
+    let last = 0;
+    return SensorEngine.getInstance().subscribe(() => {
+      const now = performance.now();
+      if (now - last > 66) {
+        last = now;
+        setUiTick(t => (t + 1) % 10000);
       }
-    };
+    });
+  }, [isOpen]);
 
-    loadDevices();
-  }, [isOpen, activeDeviceId, setSensorSystemDevice]);
+  // Clear countdown on unmount/close
+  useEffect(() => {
+    if (!isOpen && countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+      setBgCountdown(null);
+    }
+  }, [isOpen]);
+
+  // Load available camera devices, requesting webcam permission if not yet granted
+  const loadDevices = useCallback(async (forcePrompt = false) => {
+    try {
+      if (!navigator?.mediaDevices?.enumerateDevices) return;
+      setCameraError(null);
+
+      let all = await navigator.mediaDevices.enumerateDevices();
+      let videoInputs = all.filter(d => d.kind === 'videoinput');
+      const hasPermission = videoInputs.some(d => d.deviceId && d.label);
+
+      if ((forcePrompt || !hasPermission) && navigator.mediaDevices.getUserMedia) {
+        try {
+          const probeStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          probeStream.getTracks().forEach(t => t.stop());
+          all = await navigator.mediaDevices.enumerateDevices();
+          videoInputs = all.filter(d => d.kind === 'videoinput');
+        } catch (permErr: any) {
+          console.warn('Camera permission request declined or failed:', permErr);
+          setCameraError(permErr?.message || 'Camera permission denied');
+        }
+      }
+
+      const mapped = videoInputs
+        .filter(d => d.deviceId)
+        .map((d, i) => ({
+          deviceId: d.deviceId,
+          label: d.label || `Camera ${i + 1}`
+        }));
+
+      setDevices(mapped);
+
+      const engine = SensorEngine.getInstance();
+      const currentId = useEngineStore.getState().sensorSystem?.deviceId || '';
+      const validCurrent = mapped.some(d => d.deviceId === currentId);
+
+      if (mapped.length > 0) {
+        const targetId = validCurrent ? currentId : mapped[0].deviceId;
+        if (targetId !== currentId) {
+          setSensorSystemDevice(targetId);
+        } else if (!engine.getStream()) {
+          engine.setDevice(targetId);
+        }
+      }
+    } catch (err: any) {
+      console.warn('Could not enumerate video devices:', err);
+      setCameraError(err?.message || 'Could not list cameras');
+    }
+  }, [setSensorSystemDevice]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    loadDevices(false);
+  }, [isOpen, loadDevices]);
 
   // Ensure SensorEngine is running when modal opens
   useEffect(() => {
@@ -90,6 +161,33 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
       SensorEngine.getInstance().start();
     }
   }, [isOpen]);
+
+  const handleCaptureBackground = (delaySec = 0) => {
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+    if (delaySec <= 0) {
+      setBgCountdown(null);
+      SensorEngine.getInstance().captureBackground(12);
+      return;
+    }
+    let remaining = delaySec;
+    setBgCountdown(remaining);
+    countdownTimerRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        if (countdownTimerRef.current !== null) {
+          window.clearInterval(countdownTimerRef.current);
+          countdownTimerRef.current = null;
+        }
+        setBgCountdown(null);
+        SensorEngine.getInstance().captureBackground(12);
+      } else {
+        setBgCountdown(remaining);
+      }
+    }, 1000);
+  };
 
   // Helper to test if a point (px, py) is on a handle of the sensor
   const getHandleAt = (
@@ -136,11 +234,29 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
       return null;
     }
 
-    // Rect
+    // Rect & Proximity Corridor
     const rx = (s.x ?? 0.1) * w;
     const ry = (s.y ?? 0.1) * h;
     const rw = (s.width ?? 0.3) * w;
     const rh = (s.height ?? 0.3) * h;
+
+    if (s.type === 'proximity' && px >= rx - 10 && px <= rx + rw + 10) {
+      // Check threshold lines first (T1..T4)
+      const thresholds = s.proximityThresholds || [];
+      for (let i = 0; i < Math.min(4, thresholds.length); i++) {
+        const ty = thresholds[i].y * h;
+        if (Math.abs(py - ty) <= 7) {
+          return `prox_thresh_${i}` as HandleType;
+        }
+      }
+      // Check calibration lines (Mid, Far, Near)
+      const farY = (s.farY ?? (s.y ?? 0.1)) * h;
+      const nearY = (s.nearY ?? ((s.y ?? 0.1) + (s.height ?? 0.3))) * h;
+      const midY = (s.midY ?? ((farY + nearY) / 2 / h)) * h;
+      if (Math.abs(py - midY) <= 8) return 'prox_mid';
+      if (Math.abs(py - farY) <= 8) return 'prox_far';
+      if (Math.abs(py - nearY) <= 8) return 'prox_near';
+    }
 
     // 4 corners
     if (Math.hypot(px - rx, py - ry) <= 10) return 'rect_nw';
@@ -363,6 +479,183 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
           ctx.shadowBlur = 4;
           ctx.fillText(`${s.name}`, cx - r, cy - r - 6);
 
+        } else if (s.type === 'proximity') {
+          const rx = (s.x ?? 0.1) * w;
+          const ry = (s.y ?? 0.1) * h;
+          const rw = (s.width ?? 0.8) * w;
+          const rh = (s.height ?? 0.8) * h;
+
+          const farNorm = s.farY ?? (s.y ?? 0.1);
+          const nearNorm = s.nearY ?? ((s.y ?? 0.1) + (s.height ?? 0.8));
+          const midNorm = s.midY ?? (farNorm + (nearNorm - farNorm) * 0.35);
+
+          const farPx = farNorm * h;
+          const midPx = midNorm * h;
+          const nearPx = nearNorm * h;
+
+          // Subtle corridor fill
+          ctx.fillStyle = isGate ? `${color}1c` : `${color}0e`;
+          ctx.fillRect(rx, ry, rw, rh);
+
+          // Live Foreground Mask preview inside corridor (if BG captured & enabled)
+          if (showFgMask) {
+            const engine = SensorEngine.getInstance();
+            const fgMask = engine.getForegroundMask();
+            const dims = engine.getAnalysisDimensions();
+            if (fgMask && dims.width > 0 && dims.height > 0) {
+              const cellW = w / dims.width;
+              const cellH = h / dims.height;
+              const mx0 = Math.max(0, Math.floor((s.x ?? 0.1) * dims.width));
+              const mx1 = Math.min(dims.width, Math.ceil(((s.x ?? 0.1) + (s.width ?? 0.8)) * dims.width));
+              const my0 = Math.max(0, Math.floor(Math.min(farNorm, nearNorm) * dims.height));
+              const my1 = Math.min(dims.height, Math.ceil(Math.max(farNorm, nearNorm) * dims.height));
+
+              ctx.fillStyle = 'rgba(0, 255, 160, 0.28)';
+              const step = 2; // stride 2 for crisp fast overlay
+              for (let my = my0; my < my1; my += step) {
+                const rowOff = my * dims.width;
+                for (let mx = mx0; mx < mx1; mx += step) {
+                  if (fgMask[rowOff + mx]) {
+                    ctx.fillRect(mx * cellW, my * cellH, cellW * step + 0.5, cellH * step + 0.5);
+                  }
+                }
+              }
+            }
+          }
+
+          // Corridor border
+          ctx.strokeStyle = isSelected ? color : `${color}aa`;
+          ctx.lineWidth = isSelected ? 2.5 : 1.5;
+          ctx.strokeRect(rx, ry, rw, rh);
+
+          // Perspective-spaced IRL distance ruler ticks (25%, 75%)
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+          ctx.lineWidth = 1;
+          ctx.font = '9px monospace';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+          [0.25, 0.75].forEach(pTick => {
+            const ty = proximityToImageY(pTick, farNorm, midNorm, nearNorm) * h;
+            ctx.beginPath();
+            ctx.moveTo(rx, ty);
+            ctx.lineTo(rx + 10, ty);
+            ctx.moveTo(rx + rw - 10, ty);
+            ctx.lineTo(rx + rw, ty);
+            ctx.stroke();
+            ctx.fillText(`${Math.round(pTick * 100)}%`, rx + 13, ty + 3);
+          });
+
+          // Helper to draw a calibration line
+          const drawCalibLine = (yPx: number, label: string, lineColor: string) => {
+            ctx.save();
+            ctx.strokeStyle = lineColor;
+            ctx.lineWidth = isSelected ? 2 : 1.5;
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            ctx.moveTo(rx, yPx);
+            ctx.lineTo(rx + rw, yPx);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Handle pill on right edge
+            if (isSelected) {
+              ctx.fillStyle = lineColor;
+              ctx.fillRect(rx + rw - 16, yPx - 4, 16, 8);
+              ctx.strokeStyle = '#0f172a';
+              ctx.lineWidth = 1;
+              ctx.strokeRect(rx + rw - 16, yPx - 4, 16, 8);
+            }
+
+            ctx.font = 'bold 10px monospace';
+            ctx.fillStyle = lineColor;
+            ctx.shadowColor = 'rgba(0,0,0,0.9)';
+            ctx.shadowBlur = 3;
+            ctx.fillText(label, rx + 5, yPx - 4);
+            ctx.restore();
+          };
+
+          drawCalibLine(farPx, 'FAR (0%)', '#38bdf8');
+          drawCalibLine(midPx, 'MID (50% IRL)', '#facc15');
+          drawCalibLine(nearPx, 'NEAR (100%)', '#f43f5e');
+
+          // Draw discrete threshold trigger lines (T1..T4)
+          const thresholds = s.proximityThresholds || [];
+          const threshTrigs = sigs?.thresholdTrigs || [];
+          thresholds.slice(0, 4).forEach((tLine, idx) => {
+            const ty = tLine.y * h;
+            const tFired = (threshTrigs[idx] ?? 0) > 0;
+            const tColor = tFired ? '#ffffff' : THRESHOLD_LINE_COLORS[idx % THRESHOLD_LINE_COLORS.length];
+            const irlPct = Math.round(computePerspectiveProximity(tLine.y, farNorm, midNorm, nearNorm) * 100);
+            const dirGlyph = tLine.direction === 'approaching' ? '↓' : tLine.direction === 'receding' ? '↑' : '↕';
+
+            ctx.save();
+            ctx.strokeStyle = tColor;
+            ctx.lineWidth = tFired ? 3.5 : 2;
+            ctx.beginPath();
+            ctx.moveTo(rx, ty);
+            ctx.lineTo(rx + rw, ty);
+            ctx.stroke();
+
+            // Center drag pill when selected
+            if (isSelected) {
+              const mx = rx + rw / 2;
+              ctx.fillStyle = tColor;
+              ctx.beginPath();
+              ctx.arc(mx, ty, 5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = '#0f172a';
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+            }
+
+            ctx.font = 'bold 10px monospace';
+            ctx.fillStyle = tColor;
+            ctx.shadowColor = 'rgba(0,0,0,0.95)';
+            ctx.shadowBlur = 4;
+            ctx.fillText(`${tLine.name} ${dirGlyph} (${irlPct}%)`, rx + rw - 98, ty - 4);
+            ctx.restore();
+          });
+
+          // Live tracked floor-contact bar
+          const detY = sigs?.detectedY ?? -1;
+          if (detY >= 0 && isGate) {
+            const dyPx = detY * h;
+            ctx.save();
+            ctx.strokeStyle = '#00ff88';
+            ctx.lineWidth = 3;
+            ctx.shadowColor = '#00ff88';
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.moveTo(rx + 2, dyPx);
+            ctx.lineTo(rx + rw - 2, dyPx);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Corridor corner handles when selected
+          if (isSelected) {
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.5;
+            const corners = [
+              [rx, ry],
+              [rx + rw, ry],
+              [rx + rw, ry + rh],
+              [rx, ry + rh],
+            ];
+            corners.forEach(([hx, hy]) => {
+              ctx.fillRect(hx - 4, hy - 4, 8, 8);
+              ctx.strokeRect(hx - 4, hy - 4, 8, 8);
+            });
+          }
+
+          // Top label + live IRL proximity readout
+          const proxPct = Math.round((sigs?.proximity ?? 0) * 100);
+          ctx.font = 'bold 11px monospace';
+          ctx.fillStyle = '#ffffff';
+          ctx.shadowColor = 'rgba(0,0,0,0.85)';
+          ctx.shadowBlur = 4;
+          ctx.fillText(`${s.name} • PROX ${proxPct}%`, rx + 4, ry - 6);
+
         } else {
           // Rect
           const rx = (s.x ?? 0.1) * w;
@@ -447,13 +740,39 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
           ctx.beginPath();
           ctx.arc(sx, sy, r, 0, Math.PI * 2);
           ctx.stroke();
-        } else if (activeTool === 'rect') {
+        } else if (activeTool === 'rect' || activeTool === 'proximity') {
           const rx = Math.min(sx, cx);
           const ry = Math.min(sy, cy);
           const rw = Math.abs(cx - sx);
           const rh = Math.abs(cy - sy);
           ctx.strokeRect(rx, ry, rw, rh);
+          if (activeTool === 'proximity' && rh > 12) {
+            ctx.strokeStyle = '#facc15';
+            ctx.beginPath();
+            ctx.moveTo(rx, ry + rh * 0.35);
+            ctx.lineTo(rx + rw, ry + rh * 0.35);
+            ctx.stroke();
+          }
         }
+        ctx.restore();
+      }
+
+      // 4. Countdown overlay for delayed BG capture
+      if (bgCountdown !== null) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.fillRect(0, 0, w, h);
+        ctx.font = 'bold 64px monospace';
+        ctx.fillStyle = '#00e5ff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = 'rgba(0, 229, 255, 0.6)';
+        ctx.shadowBlur = 16;
+        ctx.fillText(`${bgCountdown}`, w / 2, h / 2 - 12);
+        ctx.font = 'bold 14px monospace';
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowBlur = 4;
+        ctx.fillText('CLEAR THE FRAME — CAPTURING BACKGROUND', w / 2, h / 2 + 38);
         ctx.restore();
       }
 
@@ -468,12 +787,17 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
         cancelAnimationFrame(animFrameRef.current);
       }
     };
-  }, [isOpen, sensors, selectedSensorId, activeTool, dragState, sensorSystem?.mirror]);
+  }, [isOpen, sensors, selectedSensorId, activeTool, dragState, sensorSystem?.mirror, showFgMask, bgCountdown]);
 
   // Pointer Down
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture unsupported
+    }
     const rect = canvas.getBoundingClientRect();
     const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
@@ -564,7 +888,12 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
           const handle = getHandleAt(currentSelected, px, py, canvas.width, canvas.height);
           if (handle === 'rect_nw' || handle === 'rect_se') cursor = 'nwse-resize';
           else if (handle === 'rect_ne' || handle === 'rect_sw') cursor = 'nesw-resize';
-          else if (handle === 'rect_n' || handle === 'rect_s' || handle === 'circle_r_n' || handle === 'circle_r_s') cursor = 'ns-resize';
+          else if (
+            handle === 'rect_n' || handle === 'rect_s' ||
+            handle === 'circle_r_n' || handle === 'circle_r_s' ||
+            handle === 'prox_far' || handle === 'prox_mid' || handle === 'prox_near' ||
+            handle?.startsWith('prox_thresh_')
+          ) cursor = 'ns-resize';
           else if (handle === 'rect_e' || handle === 'rect_w' || handle === 'circle_r_e' || handle === 'circle_r_w') cursor = 'ew-resize';
           else if (handle === 'line_p1' || handle === 'line_p2') cursor = 'crosshair';
           else if (handle === 'line_mid' || handle === 'circle_center' || handle === 'body') cursor = 'move';
@@ -610,6 +939,31 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
           cx: Math.max(0, Math.min(1, (init.cx ?? 0.5) + dx)),
           cy: Math.max(0, Math.min(1, (init.cy ?? 0.5) + dy))
         });
+      } else if (init.type === 'proximity') {
+        const w = init.width ?? 0.8;
+        const h = init.height ?? 0.8;
+        const oldX = init.x ?? 0.1;
+        const oldY = init.y ?? 0.1;
+        const newX = Math.max(0, Math.min(1 - w, oldX + dx));
+        const newY = Math.max(0, Math.min(1 - h, oldY + dy));
+        const appliedDy = newY - oldY;
+
+        const farY = Math.max(0, Math.min(1, (init.farY ?? oldY) + appliedDy));
+        const nearY = Math.max(0, Math.min(1, (init.nearY ?? (oldY + h)) + appliedDy));
+        const midY = Math.max(farY + 0.01, Math.min(nearY - 0.01, (init.midY ?? (farY + (nearY - farY) * 0.35)) + appliedDy));
+        const nextThresholds = (init.proximityThresholds || []).map(t => ({
+          ...t,
+          y: Math.max(farY, Math.min(nearY, t.y + appliedDy))
+        }));
+
+        updateSensorZone(init.id, {
+          x: newX,
+          y: newY,
+          farY,
+          midY,
+          nearY,
+          proximityThresholds: nextThresholds
+        });
       } else {
         const w = init.width ?? 0.3;
         const h = init.height ?? 0.3;
@@ -633,6 +987,70 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
         const distPx = Math.hypot((nx - cx) * canvas.width, (ny - cy) * canvas.height);
         const newR = Math.max(0.02, Math.min(0.5, distPx / Math.min(canvas.width, canvas.height)));
         updateSensorZone(init.id, { radius: newR });
+      } else if (init.type === 'proximity') {
+        let x = init.x ?? 0.1;
+        let y = init.y ?? 0.1;
+        let rw = init.width ?? 0.8;
+        let rh = init.height ?? 0.8;
+        let farY = init.farY ?? y;
+        let nearY = init.nearY ?? (y + rh);
+        let midY = init.midY ?? (farY + (nearY - farY) * 0.35);
+        const thresholds = (init.proximityThresholds || []).map(t => ({ ...t }));
+
+        if (handle === 'prox_far') {
+          farY = Math.max(y, Math.min(midY - 0.02, ny));
+          const clamped = thresholds.map(t => ({ ...t, y: Math.max(farY, Math.min(nearY, t.y)) }));
+          updateSensorZone(init.id, { farY, proximityThresholds: clamped });
+        } else if (handle === 'prox_mid') {
+          midY = Math.max(farY + 0.02, Math.min(nearY - 0.02, ny));
+          updateSensorZone(init.id, { midY });
+        } else if (handle === 'prox_near') {
+          nearY = Math.max(midY + 0.02, Math.min(y + rh, ny));
+          const clamped = thresholds.map(t => ({ ...t, y: Math.max(farY, Math.min(nearY, t.y)) }));
+          updateSensorZone(init.id, { nearY, proximityThresholds: clamped });
+        } else if (handle?.startsWith('prox_thresh_')) {
+          const idx = parseInt(handle.replace('prox_thresh_', ''), 10);
+          if (!isNaN(idx) && thresholds[idx]) {
+            thresholds[idx].y = Math.max(farY, Math.min(nearY, ny));
+            updateSensorZone(init.id, { proximityThresholds: thresholds });
+          }
+        } else {
+          // Corridor rectangle edge/corner resize
+          if (handle === 'rect_e' || handle === 'rect_ne' || handle === 'rect_se') {
+            rw = Math.max(0.05, Math.min(1 - x, nx - x));
+          }
+          if (handle === 'rect_w' || handle === 'rect_nw' || handle === 'rect_sw') {
+            const right = x + rw;
+            const newX = Math.max(0, Math.min(right - 0.05, nx));
+            x = newX;
+            rw = right - newX;
+          }
+          if (handle === 'rect_s' || handle === 'rect_se' || handle === 'rect_sw') {
+            rh = Math.max(0.08, Math.min(1 - y, ny - y));
+          }
+          if (handle === 'rect_n' || handle === 'rect_nw' || handle === 'rect_ne') {
+            const bottom = y + rh;
+            const newY = Math.max(0, Math.min(bottom - 0.08, ny));
+            y = newY;
+            rh = bottom - newY;
+          }
+
+          farY = Math.max(y, Math.min(y + rh - 0.06, farY));
+          nearY = Math.max(farY + 0.06, Math.min(y + rh, nearY));
+          midY = Math.max(farY + 0.02, Math.min(nearY - 0.02, midY));
+          const clamped = thresholds.map(t => ({ ...t, y: Math.max(farY, Math.min(nearY, t.y)) }));
+
+          updateSensorZone(init.id, {
+            x,
+            y,
+            width: rw,
+            height: rh,
+            farY,
+            midY,
+            nearY,
+            proximityThresholds: clamped
+          });
+        }
       } else if (init.type === 'rect') {
         let x = init.x ?? 0.1;
         let y = init.y ?? 0.1;
@@ -669,15 +1087,32 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
     setDragState(prev => prev ? { ...prev, currX: nx, currY: ny } : null);
   };
 
-  // Pointer Up
-  const handlePointerUp = () => {
+  // Pointer Up / Cancel
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+
     if (!dragState || !dragState.isDrawing) return;
+
+    const canvas = canvasRef.current;
+    let ex = dragState.currX;
+    let ey = dragState.currY;
+    if (canvas) {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        ex = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        ey = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      }
+    }
 
     if (dragState.action === 'create') {
       const sx = dragState.startX;
       const sy = dragState.startY;
-      const ex = dragState.currX;
-      const ey = dragState.currY;
 
       const newId = `sensor_${Date.now()}`;
       const color = COLOR_PALETTE[sensors.length % COLOR_PALETTE.length];
@@ -705,11 +1140,10 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
           setActiveTool('select');
         }
       } else if (activeTool === 'circle') {
-        const canvas = canvasRef.current;
         const w = canvas?.width || 320;
         const h = canvas?.height || 180;
         const distPx = Math.hypot((ex - sx) * w, (ey - sy) * h);
-        const radius = Math.max(0.03, distPx / Math.min(w, h));
+        const radius = Math.max(0.03, Math.min(0.5, distPx / Math.min(w, h)));
         addSensorZone({
           id: newId,
           name: `Circle ${sensors.length + 1}`,
@@ -727,10 +1161,10 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
         setSelectedSensorId(newId);
         setActiveTool('select');
       } else if (activeTool === 'rect') {
-        const rx = Math.min(sx, ex);
-        const ry = Math.min(sy, ey);
         const rw = Math.max(0.04, Math.abs(ex - sx));
         const rh = Math.max(0.04, Math.abs(ey - sy));
+        const rx = Math.max(0, Math.min(1 - rw, Math.min(sx, ex)));
+        const ry = Math.max(0, Math.min(1 - rh, Math.min(sy, ey)));
         addSensorZone({
           id: newId,
           name: `Zone ${sensors.length + 1}`,
@@ -748,6 +1182,46 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
         });
         setSelectedSensorId(newId);
         setActiveTool('select');
+      } else if (activeTool === 'proximity') {
+        const rw = Math.max(0.08, Math.abs(ex - sx));
+        const rh = Math.max(0.12, Math.abs(ey - sy));
+        const rx = Math.max(0, Math.min(1 - rw, Math.min(sx, ex)));
+        const ry = Math.max(0, Math.min(1 - rh, Math.min(sy, ey)));
+        const farY = ry;
+        const nearY = Math.min(1, ry + rh);
+        const midY = farY + (nearY - farY) * 0.35;
+        addSensorZone({
+          id: newId,
+          name: `Proximity ${sensors.length + 1}`,
+          type: 'proximity',
+          algorithm: 'proximity',
+          color,
+          enabled: true,
+          x: rx,
+          y: ry,
+          width: rw,
+          height: rh,
+          farY,
+          midY,
+          nearY,
+          proximityTrackMode: 'closest',
+          holdLastValue: false,
+          velocityFloor: 0.05,
+          velocityCeiling: 1.0,
+          proximityThresholds: [
+            {
+              id: `thresh_${Date.now()}_1`,
+              name: 'T1',
+              y: midY,
+              direction: 'both'
+            }
+          ],
+          sensitivity: 0.5,
+          threshold: 0.3,
+          smoothing: 0.25
+        });
+        setSelectedSensorId(newId);
+        setActiveTool('select');
       }
     }
 
@@ -756,11 +1230,24 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
 
   const selectedSensor = sensors.find(s => s.id === selectedSensorId);
   const selectedSignals = selectedSensorId ? SensorEngine.getInstance().getSensorSignals(selectedSensorId) : undefined;
+  const hasBgPlate = SensorEngine.getInstance().hasBackground();
+  const isCapturingBg = SensorEngine.getInstance().isCapturingBackground();
 
   if (!isOpen) return null;
 
   return (
-    <div className="sensor-modal-backdrop" onClick={onClose}>
+    <div
+      className="sensor-modal-backdrop"
+      onPointerDown={e => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={e => {
+        if (e.target === e.currentTarget && backdropPointerDownRef.current) {
+          onClose();
+        }
+        backdropPointerDownRef.current = false;
+      }}
+    >
       <div className="sensor-modal-window" onClick={e => e.stopPropagation()}>
         {/* Header */}
         <div className="sensor-modal-header">
@@ -778,51 +1265,97 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
               onClick={() => setActiveTool('select')}
               title="Select / Move / Resize"
             >
-              ✥ Select (V)
+              ✥ Select
             </button>
             <button
               className={`sensor-tool-btn ${activeTool === 'line' ? 'active' : ''}`}
               onClick={() => setActiveTool('line')}
               title="Line Crossing Sensor"
             >
-              ─ Line (L)
+              ─ Line
             </button>
             <button
               className={`sensor-tool-btn ${activeTool === 'rect' ? 'active' : ''}`}
               onClick={() => setActiveTool('rect')}
               title="Rectangle Sensor"
             >
-              ▭ Rect (R)
+              ▭ Rect
             </button>
             <button
               className={`sensor-tool-btn ${activeTool === 'circle' ? 'active' : ''}`}
               onClick={() => setActiveTool('circle')}
               title="Circle Sensor"
             >
-              ○ Circle (C)
+              ○ Circle
+            </button>
+            <button
+              className={`sensor-tool-btn ${activeTool === 'proximity' ? 'active' : ''}`}
+              onClick={() => setActiveTool('proximity')}
+              title="Perspective Proximity Corridor (3-Line Calibration + Threshold Triggers)"
+            >
+              ↕ Proximity
             </button>
           </div>
 
           <div className="sensor-modal-device-group">
+            {/* Background Plate Capture Controls */}
+            <button
+              className={`sensor-tool-btn ${hasBgPlate ? 'active' : ''}`}
+              onClick={() => handleCaptureBackground(0)}
+              title="Capture Empty-Room Background Plate for Proximity Sensing"
+              style={{ fontSize: 11, padding: '4px 8px' }}
+            >
+              <span
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  background: isCapturingBg ? '#facc15' : hasBgPlate ? '#00ff66' : '#64748b',
+                  display: 'inline-block'
+                }}
+              />
+              {isCapturingBg ? 'Capturing...' : 'Capture BG'}
+            </button>
+            <button
+              className="sensor-tool-btn"
+              onClick={() => handleCaptureBackground(3)}
+              title="3-Second Delayed Background Capture (Step Out of Frame)"
+              style={{ fontSize: 11, padding: '4px 7px' }}
+            >
+              ⏱ 3s
+            </button>
+
             <label style={{ fontSize: 11, color: '#94a3b8' }}>Camera:</label>
             <select
               className="sensor-device-select"
               value={activeDeviceId}
               onChange={e => setSensorSystemDevice(e.target.value)}
             >
-              {devices.map(d => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label}
-                </option>
-              ))}
+              {devices.length === 0 ? (
+                <option value="">{cameraError ? 'Permission needed' : 'No cameras found'}</option>
+              ) : (
+                devices.map(d => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label}
+                  </option>
+                ))
+              )}
             </select>
+            <button
+              className="sensor-tool-btn"
+              onClick={() => loadDevices(true)}
+              title="Request Camera Permission & Refresh Camera List"
+              style={{ fontSize: 11, padding: '4px 7px' }}
+            >
+              ↻
+            </button>
             <button
               className={`sensor-tool-btn ${sensorSystem?.mirror ?? true ? 'active' : ''}`}
               onClick={() => setSensorSystemMirror(!(sensorSystem?.mirror ?? true))}
               title="Mirror Camera Feed (Horizontal Flip)"
-              style={{ fontSize: 11, padding: '3px 8px' }}
+              style={{ fontSize: 11, padding: '4px 8px' }}
             >
-              🪞 Mirror
+              🪞
             </button>
           </div>
         </div>
@@ -837,12 +1370,17 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
             />
             <div className="sensor-preview-overlay-info">
               {activeTool === 'select'
-                ? selectedSensor
+                ? selectedSensor?.type === 'proximity'
+                  ? 'Drag FAR / MID (50% IRL) / NEAR & T1–T4 lines vertically • Drag corners to resize corridor'
+                  : selectedSensor
                   ? 'Drag handles to resize • Drag body to move'
                   : 'Click a sensor to select & resize'
+                : activeTool === 'proximity'
+                ? 'Drag to draw a proximity corridor over the floor area'
                 : `Drag to draw ${activeTool} sensor`}
             </div>
           </div>
@@ -864,6 +1402,7 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
                   const isSelected = s.id === selectedSensorId;
                   const isGate = (sigs?.gate ?? 0) > 0;
                   const isTrig = (sigs?.trig ?? 0) > 0;
+                  const meterVal = s.type === 'proximity' ? (sigs?.proximity ?? 0) : (sigs?.motion ?? 0);
 
                   return (
                     <div
@@ -913,18 +1452,20 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
                           >
                             ▼
                           </button>
-                          <span className="sensor-zone-badge">{s.type}</span>
-                          <span className="sensor-zone-badge">{s.algorithm === 'chrominance' ? 'RGB' : 'MOT'}</span>
+                          <span className="sensor-zone-badge">{s.type === 'proximity' ? 'PROX' : s.type}</span>
+                          {s.type !== 'proximity' && (
+                            <span className="sensor-zone-badge">{s.algorithm === 'chrominance' ? 'RGB' : 'MOT'}</span>
+                          )}
                           <div className={`sensor-led-pill ${isTrig ? 'trig-active' : isGate ? 'gate-active' : ''}`} />
                         </div>
                       </div>
 
-                      {/* Live Activity meter bar */}
+                      {/* Live Activity / Proximity meter bar */}
                       <div className="sensor-meter-bar-container">
                         <div
                           className="sensor-meter-bar-fill"
                           style={{
-                            width: `${Math.round((sigs?.motion ?? 0) * 100)}%`,
+                            width: `${Math.round(meterVal * 100)}%`,
                             background: s.color
                           }}
                         />
@@ -962,7 +1503,7 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
                   </div>
                 </div>
 
-                {selectedSensor.type !== 'line' && (
+                {selectedSensor.type !== 'line' && selectedSensor.type !== 'proximity' && (
                   <div className="sensor-prop-row">
                     <span className="sensor-prop-label">Algorithm</span>
                     <select
@@ -991,6 +1532,72 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
                   </div>
                 )}
 
+                {/* Proximity-specific controls */}
+                {selectedSensor.type === 'proximity' && (
+                  <>
+                    {!hasBgPlate && (
+                      <div
+                        style={{
+                          background: 'rgba(250, 204, 21, 0.12)',
+                          border: '1px solid rgba(250, 204, 21, 0.4)',
+                          borderRadius: 4,
+                          padding: '6px 8px',
+                          fontSize: 10,
+                          color: '#fde047',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 6
+                        }}
+                      >
+                        <span>Empty room BG needed</span>
+                        <button
+                          className="sensor-tool-btn"
+                          style={{ fontSize: 10, padding: '2px 6px' }}
+                          onClick={() => handleCaptureBackground(3)}
+                        >
+                          ⏱ 3s Capture
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="sensor-prop-row">
+                      <span className="sensor-prop-label">Track Target</span>
+                      <select
+                        className="sensor-prop-input"
+                        value={selectedSensor.proximityTrackMode || 'closest'}
+                        onChange={e =>
+                          updateSensorZone(selectedSensor.id, {
+                            proximityTrackMode: e.target.value as ProximityTrackMode
+                          })
+                        }
+                      >
+                        <option value="closest">Closest Person (Floor Edge)</option>
+                        <option value="average">Average Depth</option>
+                      </select>
+                    </div>
+
+                    <div className="sensor-prop-row">
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#cbd5e1', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedSensor.holdLastValue)}
+                          onChange={e => updateSensorZone(selectedSensor.id, { holdLastValue: e.target.checked })}
+                        />
+                        Hold Last CV When Empty
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: '#94a3b8', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={showFgMask}
+                          onChange={e => setShowFgMask(e.target.checked)}
+                        />
+                        FG Mask
+                      </label>
+                    </div>
+                  </>
+                )}
+
                 <div className="sensor-prop-row">
                   <span className="sensor-prop-label">Sensitivity</span>
                   <input
@@ -1007,21 +1614,23 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
                   </span>
                 </div>
 
-                <div className="sensor-prop-row">
-                  <span className="sensor-prop-label">Threshold</span>
-                  <input
-                    type="range"
-                    min="0.05"
-                    max="1.0"
-                    step="0.05"
-                    className="sensor-prop-slider"
-                    value={selectedSensor.threshold ?? 0.3}
-                    onChange={e => updateSensorZone(selectedSensor.id, { threshold: parseFloat(e.target.value) })}
-                  />
-                  <span style={{ fontSize: 10, width: 28, textAlign: 'right' }}>
-                    {Math.round((selectedSensor.threshold ?? 0.3) * 100)}%
-                  </span>
-                </div>
+                {selectedSensor.type !== 'proximity' && (
+                  <div className="sensor-prop-row">
+                    <span className="sensor-prop-label">Threshold</span>
+                    <input
+                      type="range"
+                      min="0.05"
+                      max="1.0"
+                      step="0.05"
+                      className="sensor-prop-slider"
+                      value={selectedSensor.threshold ?? 0.3}
+                      onChange={e => updateSensorZone(selectedSensor.id, { threshold: parseFloat(e.target.value) })}
+                    />
+                    <span style={{ fontSize: 10, width: 28, textAlign: 'right' }}>
+                      {Math.round((selectedSensor.threshold ?? 0.3) * 100)}%
+                    </span>
+                  </div>
+                )}
 
                 <div className="sensor-prop-row">
                   <span className="sensor-prop-label">Smoothing</span>
@@ -1038,6 +1647,159 @@ export function SensorConfigModal({ isOpen, onClose }: SensorConfigModalProps) {
                     {Math.round((selectedSensor.smoothing ?? 0.3) * 100)}%
                   </span>
                 </div>
+
+                {selectedSensor.type === 'proximity' && (
+                  <>
+                    <div className="sensor-prop-row">
+                      <span className="sensor-prop-label" title="Minimum speed deadzone (corridor/sec)">Vel Floor</span>
+                      <input
+                        type="range"
+                        min="0.0"
+                        max="0.5"
+                        step="0.01"
+                        className="sensor-prop-slider"
+                        value={selectedSensor.velocityFloor ?? 0.05}
+                        onChange={e => {
+                          const nextFloor = parseFloat(e.target.value);
+                          const currCeil = selectedSensor.velocityCeiling ?? 1.0;
+                          updateSensorZone(selectedSensor.id, {
+                            velocityFloor: nextFloor,
+                            velocityCeiling: Math.max(currCeil, nextFloor + 0.05)
+                          });
+                        }}
+                      />
+                      <span style={{ fontSize: 10, width: 28, textAlign: 'right' }}>
+                        {(selectedSensor.velocityFloor ?? 0.05).toFixed(2)}
+                      </span>
+                    </div>
+
+                    <div className="sensor-prop-row">
+                      <span className="sensor-prop-label" title="Speed for full-scale ±1.0 CV (corridor/sec)">Vel Ceil</span>
+                      <input
+                        type="range"
+                        min="0.15"
+                        max="3.0"
+                        step="0.05"
+                        className="sensor-prop-slider"
+                        value={selectedSensor.velocityCeiling ?? 1.0}
+                        onChange={e => {
+                          const nextCeil = parseFloat(e.target.value);
+                          const currFloor = selectedSensor.velocityFloor ?? 0.05;
+                          updateSensorZone(selectedSensor.id, {
+                            velocityCeiling: nextCeil,
+                            velocityFloor: Math.min(currFloor, Math.max(0, nextCeil - 0.05))
+                          });
+                        }}
+                      />
+                      <span style={{ fontSize: 10, width: 28, textAlign: 'right' }}>
+                        {(selectedSensor.velocityCeiling ?? 1.0).toFixed(2)}
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                {/* Proximity Trigger Threshold Lines (T1..T4) */}
+                {selectedSensor.type === 'proximity' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, borderTop: '1px solid #232b36', paddingTop: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span className="sensor-prop-label" style={{ fontWeight: 700 }}>
+                        Trigger Lines ({(selectedSensor.proximityThresholds || []).length}/4)
+                      </span>
+                      <button
+                        className="sensor-tool-btn"
+                        disabled={(selectedSensor.proximityThresholds || []).length >= 4}
+                        style={{ fontSize: 10, padding: '2px 7px', opacity: (selectedSensor.proximityThresholds || []).length >= 4 ? 0.4 : 1 }}
+                        onClick={() => {
+                          const existing = selectedSensor.proximityThresholds || [];
+                          if (existing.length >= 4) return;
+                          const farY = selectedSensor.farY ?? (selectedSensor.y ?? 0.1);
+                          const nearY = selectedSensor.nearY ?? ((selectedSensor.y ?? 0.1) + (selectedSensor.height ?? 0.8));
+                          const midY = selectedSensor.midY ?? (farY + (nearY - farY) * 0.35);
+                          const defaultP = [0.25, 0.5, 0.75, 0.85][existing.length] ?? 0.5;
+                          const newY = proximityToImageY(defaultP, farY, midY, nearY);
+                          const next: ProximityThresholdLine[] = [
+                            ...existing,
+                            {
+                              id: `thresh_${Date.now()}_${existing.length + 1}`,
+                              name: `T${existing.length + 1}`,
+                              y: newY,
+                              direction: 'both'
+                            }
+                          ];
+                          updateSensorZone(selectedSensor.id, { proximityThresholds: next });
+                        }}
+                      >
+                        + Add Line
+                      </button>
+                    </div>
+
+                    {(selectedSensor.proximityThresholds || []).map((tLine, idx) => {
+                      const farY = selectedSensor.farY ?? (selectedSensor.y ?? 0.1);
+                      const nearY = selectedSensor.nearY ?? ((selectedSensor.y ?? 0.1) + (selectedSensor.height ?? 0.8));
+                      const midY = selectedSensor.midY ?? (farY + (nearY - farY) * 0.35);
+                      const irlPct = Math.round(computePerspectiveProximity(tLine.y, farY, midY, nearY) * 100);
+                      const fired = (selectedSignals?.thresholdTrigs?.[idx] ?? 0) > 0;
+                      const tColor = THRESHOLD_LINE_COLORS[idx % THRESHOLD_LINE_COLORS.length];
+
+                      return (
+                        <div
+                          key={tLine.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            background: '#11141a',
+                            border: '1px solid #232b36',
+                            borderRadius: 4,
+                            padding: '3px 6px'
+                          }}
+                        >
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: fired ? '#fff' : tColor, boxShadow: fired ? '0 0 6px #fff' : 'none', flexShrink: 0 }} />
+                          <span style={{ fontSize: 10, fontFamily: 'monospace', fontWeight: 700, color: tColor, width: 20 }}>
+                            T{idx + 1}
+                          </span>
+                          <span style={{ fontSize: 10, fontFamily: 'monospace', color: '#94a3b8', width: 32 }}>
+                            {irlPct}%
+                          </span>
+                          <select
+                            className="sensor-prop-input"
+                            style={{ flex: 1, padding: '2px 4px', fontSize: 10 }}
+                            value={tLine.direction}
+                            onChange={e => {
+                              const next = (selectedSensor.proximityThresholds || []).map((item, i) =>
+                                i === idx ? { ...item, direction: e.target.value as ProximityCrossDirection } : item
+                              );
+                              updateSensorZone(selectedSensor.id, { proximityThresholds: next });
+                            }}
+                          >
+                            <option value="both">Both ↕</option>
+                            <option value="approaching">Approach ↓</option>
+                            <option value="receding">Recede ↑</option>
+                          </select>
+                          <button
+                            title="Remove Trigger Line"
+                            style={{
+                              background: 'transparent',
+                              border: 'none',
+                              color: '#94a3b8',
+                              cursor: 'pointer',
+                              fontSize: 12,
+                              padding: '0 3px'
+                            }}
+                            onClick={() => {
+                              const next = (selectedSensor.proximityThresholds || [])
+                                .filter((_, i) => i !== idx)
+                                .map((item, i) => ({ ...item, name: `T${i + 1}` }));
+                              updateSensorZone(selectedSensor.id, { proximityThresholds: next });
+                            }}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Color preview swatch if chrominance */}
                 {selectedSensor.algorithm === 'chrominance' && selectedSignals && (

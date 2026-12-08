@@ -1,3 +1,5 @@
+import { parseRichText, RichTextHeadingLevel } from './richTextParser';
+
 export type BlackoutStylePreset =
   | 'fade'
   | 'dissolve'
@@ -20,6 +22,9 @@ export interface BlackoutWordToken {
   lineBreakBefore: boolean;
   paragraphBreakBefore: boolean;
   pin: BlackoutPinState;
+  bold?: boolean;
+  italic?: boolean;
+  headingLevel?: RichTextHeadingLevel;
   index: number;
   baseHash: number; // deterministic [0..1)
 }
@@ -39,59 +44,36 @@ export function hashBlackoutWord(index: number, seed: number, text: string): num
 }
 
 /**
- * Parses raw text with optional `[pinned]` and `[[preredacted]]` bracket markup
- * and `\[` / `\]` literal escapes into word tokens up to MAX_BLACKOUT_WORDS.
+ * Parses raw text with optional Performance Markdown (`#` headings, `**bold**`, `*italic*`,
+ * `<!-- comments -->`), `[pinned]` / `[[preredacted]]` bracket markup, and backslash escapes
+ * into word tokens up to MAX_BLACKOUT_WORDS.
  */
 export function parseBlackoutMarkup(
   rawText: string,
   punctuationMode: BlackoutPunctuationMode = 'attached',
   seed = 1
 ): BlackoutWordToken[] {
-  const normalized = (rawText || '').replace(/\r\n?/g, '\n');
-  if (!normalized.trim()) return [];
+  const doc = parseRichText(rawText || '', {
+    enabled: true,
+    preserveBlackoutPins: true,
+    stripBlackoutBrackets: true
+  });
+  if (!doc.plainText.trim()) return [];
 
-  // Replace escaped \[ and \] with private sentinels during bracket parsing
-  const ESC_OPEN = '\uE001';
-  const ESC_CLOSE = '\uE002';
-  const safe = normalized.replace(/\\\[/g, ESC_OPEN).replace(/\\\]/g, ESC_CLOSE);
-
-  // Strip unescaped bracket delimiters while annotating each surviving character's pin state
-  const chars: string[] = [];
-  const charPins: BlackoutPinState[] = [];
-  let i = 0;
-
-  while (i < safe.length) {
-    if (safe[i] === '[') {
-      const isDouble = safe[i + 1] === '[';
-      const closeMarker = isDouble ? ']]' : ']';
-      const searchFrom = i + (isDouble ? 2 : 1);
-      const closeIdx = safe.indexOf(closeMarker, searchFrom);
-      if (closeIdx !== -1) {
-        const pinVal: BlackoutPinState = isDouble ? 'preredacted' : 'pinned';
-        for (let k = searchFrom; k < closeIdx; k++) {
-          chars.push(safe[k]);
-          charPins.push(pinVal);
-        }
-        i = closeIdx + closeMarker.length;
-        continue;
-      }
-    }
-    chars.push(safe[i]);
-    charPins.push('normal');
-    i++;
-  }
-
-  // Split annotated characters into word tokens while tracking newlines & paragraphs
   const tokens: BlackoutWordToken[] = [];
   let pendingNewlines = 0;
   let paragraphIndex = 0;
 
   const pinRank = (p: BlackoutPinState) => (p === 'preredacted' ? 2 : p === 'pinned' ? 1 : 0);
 
-  const pushRawWord = (rawToken: string, pin: BlackoutPinState) => {
-    if (tokens.length >= MAX_BLACKOUT_WORDS) return;
-    const unescaped = rawToken.replace(/\uE001/g, '[').replace(/\uE002/g, ']');
-    if (!unescaped) return;
+  const pushRawWord = (
+    rawToken: string,
+    pin: BlackoutPinState,
+    bold: boolean,
+    italic: boolean,
+    headingLevel: RichTextHeadingLevel
+  ) => {
+    if (tokens.length >= MAX_BLACKOUT_WORDS || !rawToken) return;
 
     const lineBreakBefore = pendingNewlines === 1 && tokens.length > 0;
     const paragraphBreakBefore = pendingNewlines >= 2 && tokens.length > 0;
@@ -109,19 +91,22 @@ export function parseBlackoutMarkup(
         lineBreakBefore: lb,
         paragraphBreakBefore: pb,
         pin: tokPin,
+        bold,
+        italic,
+        headingLevel,
         index: idx,
         baseHash: hashBlackoutWord(idx, seed, txt),
       });
     };
 
     if (punctuationMode === 'strip') {
-      const stripped = unescaped.replace(/^[^\p{L}\p{N}'’-]+|[^\p{L}\p{N}'’-]+$/gu, '');
+      const stripped = rawToken.replace(/^[^\p{L}\p{N}'’-]+|[^\p{L}\p{N}'’-]+$/gu, '');
       if (stripped) emitToken(stripped, pin, lineBreakBefore, paragraphBreakBefore);
       return;
     }
 
     if (punctuationMode === 'preserve') {
-      const match = /^([^\p{L}\p{N}]*)([\p{L}\p{N}'’-]+)([^\p{L}\p{N}]*)$/u.exec(unescaped);
+      const match = /^([^\p{L}\p{N}]*)([\p{L}\p{N}'’-]+)([^\p{L}\p{N}]*)$/u.exec(rawToken);
       if (match) {
         let usedBreak = false;
         if (match[1]) {
@@ -139,35 +124,43 @@ export function parseBlackoutMarkup(
       }
     }
 
-    emitToken(unescaped, pin, lineBreakBefore, paragraphBreakBefore);
+    emitToken(rawToken, pin, lineBreakBefore, paragraphBreakBefore);
   };
 
-  let curWord = '';
-  let curPin: BlackoutPinState = 'normal';
-  for (let c = 0; c < chars.length; c++) {
-    const ch = chars[c];
-    if (ch === '\n') {
-      if (curWord.length > 0) {
-        pushRawWord(curWord, curPin);
-        curWord = '';
-        curPin = 'normal';
-      }
+  for (let li = 0; li < doc.lines.length; li++) {
+    const line = doc.lines[li];
+    if (li > 0) {
       pendingNewlines += 1;
-    } else if (/\s/.test(ch)) {
-      if (curWord.length > 0) {
-        pushRawWord(curWord, curPin);
-        curWord = '';
-        curPin = 'normal';
-      }
-    } else {
-      curWord += ch;
-      if (pinRank(charPins[c]) > pinRank(curPin)) {
-        curPin = charPins[c];
+    }
+
+    let curWord = '';
+    let curPin: BlackoutPinState = 'normal';
+    let curBold = false;
+    let curItalic = false;
+
+    for (const run of line.runs) {
+      for (let c = 0; c < run.text.length; c++) {
+        const ch = run.text[c];
+        if (/\s/.test(ch)) {
+          if (curWord.length > 0) {
+            pushRawWord(curWord, curPin, curBold, curItalic, line.headingLevel);
+            curWord = '';
+            curPin = 'normal';
+            curBold = false;
+            curItalic = false;
+          }
+        } else {
+          curWord += ch;
+          if (pinRank(run.pin) > pinRank(curPin)) curPin = run.pin;
+          if (run.bold) curBold = true;
+          if (run.italic) curItalic = true;
+        }
       }
     }
-  }
-  if (curWord.length > 0) {
-    pushRawWord(curWord, curPin);
+
+    if (curWord.length > 0) {
+      pushRawWord(curWord, curPin, curBold, curItalic, line.headingLevel);
+    }
   }
 
   return tokens;

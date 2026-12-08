@@ -7,7 +7,7 @@ struct Stage1Uniforms {
   edgeFlags: vec4<f32>,    // [outlineEnabled, outlineWidth, shadowEnabled, shadowAmount]
   edgeParams: vec4<f32>,   // [shadowAngleRad, extrudeEnabled, extrudeAmount, extrudeAngleRad]
   glowParams: vec4<f32>,   // [glowEnabled, glowAmount, useCustomPalette, palCount]
-  palMeta: vec4<f32>,      // [palInterpolation, lineCount, 0, 0]
+  palMeta: vec4<f32>,      // [palInterpolation, lineCount, paletteReverse, 0]
   textColor: vec4<f32>,
   textColorB: vec4<f32>,
   headerColor: vec4<f32>,
@@ -17,6 +17,7 @@ struct Stage1Uniforms {
   glowColor: vec4<f32>,
   palColors: array<vec4<f32>, 8>,
   palPositions: array<vec4<f32>, 2>,
+  cycleParams: vec4<f32>,  // [cyclePattern, cycleBlend, cycleSpread, paletteOffset]
 };
 
 @group(0) @binding(0) var<uniform> u: Stage1Uniforms;
@@ -31,7 +32,7 @@ fn getPalPos(idx: i32) -> f32 {
   return u.palPositions[1][idx - 4];
 }
 
-fn samplePalette(tRaw: f32) -> vec4<f32> {
+fn samplePaletteEx(tRaw: f32, cyclic: bool, forceStep: bool) -> vec4<f32> {
   let count = i32(u.glowParams.w);
   if (count <= 0) {
     return u.textColor;
@@ -39,8 +40,11 @@ fn samplePalette(tRaw: f32) -> vec4<f32> {
   if (count == 1) {
     return u.palColors[0];
   }
-  let t = clamp(tRaw, 0.0, 1.0);
-  let interp = i32(u.palMeta.x);
+  var t = clamp(tRaw, 0.0, 1.0);
+  if (u.palMeta.z > 0.5) {
+    t = 1.0 - t;
+  }
+  let interp = select(i32(u.palMeta.x), 1, forceStep);
 
   for (var i = 0; i < 7; i = i + 1) {
     if (i + 1 >= count) {
@@ -52,16 +56,25 @@ fn samplePalette(tRaw: f32) -> vec4<f32> {
       let span = max(0.0001, p1 - p0);
       var localT = clamp((t - p0) / span, 0.0, 1.0);
       if (interp == 1) {
-        // Stepped hardware palette
         return u.palColors[i];
       } else if (interp == 2) {
-        // Smoothstep
         localT = localT * localT * (3.0 - 2.0 * localT);
       }
       return mix(u.palColors[i], u.palColors[i + 1], localT);
     }
   }
-  return u.palColors[count - 1];
+
+  let lastIdx = count - 1;
+  if (cyclic && interp != 1) {
+    let pLast = getPalPos(lastIdx);
+    let tailSpan = max(0.0001, 1.0 - pLast);
+    var localT = clamp((t - pLast) / tailSpan, 0.0, 1.0);
+    if (interp == 2) {
+      localT = localT * localT * (3.0 - 2.0 * localT);
+    }
+    return mix(u.palColors[lastIdx], u.palColors[0], localT);
+  }
+  return u.palColors[lastIdx];
 }
 
 fn shiftHue(col: vec3<f32>, shift: f32) -> vec3<f32> {
@@ -75,7 +88,6 @@ fn shiftHue(col: vec3<f32>, shift: f32) -> vec3<f32> {
 }
 
 fn evaluateFaceColor(uv: vec2<f32>) -> vec4<f32> {
-  let aspect = max(0.1, u.params0.x);
   let timeSec = u.params0.y;
   let fillMode = i32(u.params1.x);
   let gradDir = i32(u.params1.y);
@@ -87,16 +99,23 @@ fn evaluateFaceColor(uv: vec2<f32>) -> vec4<f32> {
   let startV = u.params2.z;
   let lineStepV = max(0.01, u.params2.w);
   let lineCount = max(1.0, u.palMeta.y);
+  let revPal = u.palMeta.z > 0.5;
+
+  let cyclePattern = i32(u.cycleParams.x);
+  let cycleBlend = i32(u.cycleParams.y);
+  let cycleSpread = max(0.0, u.cycleParams.z);
+  let palOffset = u.cycleParams.w;
 
   let isHeader = headerOverride && (uv.y < headerSplitV);
   if (isHeader && u.glowParams.z < 0.5) {
-    let hRgb = shiftHue(u.headerColor.rgb, colorCv);
+    let hRgb = shiftHue(u.headerColor.rgb, colorCv + palOffset);
     return vec4<f32>(hRgb, u.headerColor.a);
   }
 
   let lineV = fract(max(0.0, uv.y - startV) / lineStepV);
   let blockV = clamp((uv.y - u.bounds.y) / max(0.01, u.bounds.w - u.bounds.y), 0.0, 1.0);
   let blockU = clamp((uv.x - u.bounds.x) / max(0.01, u.bounds.z - u.bounds.x), 0.0, 1.0);
+  let lineIdx = floor(max(0.0, uv.y - startV) / lineStepV);
 
   var gradT = lineV;
   if (gradDir == 1) {
@@ -105,39 +124,69 @@ fn evaluateFaceColor(uv: vec2<f32>) -> vec4<f32> {
     gradT = blockU;
   }
 
+  // Spatial offset term for Color Cycle patterns
+  var cycleSpatial = 0.0;
+  if (cyclePattern == 1) {
+    cycleSpatial = blockV * cycleSpread;
+  } else if (cyclePattern == 2) {
+    cycleSpatial = (1.0 - blockV) * cycleSpread;
+  } else if (cyclePattern == 3) {
+    cycleSpatial = (1.0 - blockU) * cycleSpread;
+  } else if (cyclePattern == 4) {
+    cycleSpatial = blockU * cycleSpread;
+  } else if (cyclePattern == 5) {
+    cycleSpatial = (lineIdx / max(1.0, lineCount)) * cycleSpread;
+  } else if (cyclePattern == 6) {
+    cycleSpatial = ((blockU + blockV) * 0.5) * cycleSpread;
+  }
+
+  let rawCycle = timeSec * cycleSpeed + colorCv + palOffset + cycleSpatial;
+  var cycleT = fract(rawCycle);
+  if (cycleBlend == 2) {
+    // Ping-Pong triangle wave
+    cycleT = 1.0 - abs(fract(rawCycle) * 2.0 - 1.0);
+  }
+  let forceStep = cycleBlend == 1;
+
   if (u.glowParams.z > 0.5) {
     // External ColorPalette connected via palette_in (honoring stop weights and order)
     if (fillMode == 1) {
       // Weighted Spatial Gradient
-      return samplePalette(fract(gradT + colorCv));
+      return samplePaletteEx(fract(gradT + colorCv + palOffset), false, false);
     } else if (fillMode == 2) {
-      // Weighted Color Cycle (stop weights control dwell proportion)
-      let cycleT = fract(timeSec * cycleSpeed + colorCv + blockV * 0.25);
-      return samplePalette(cycleT);
+      // Weighted Color Cycle
+      return samplePaletteEx(cycleT, cycleBlend == 0, forceStep);
     } else if (fillMode == 3) {
       // Per-Line Step through ordered palette stops
-      let lineIdx = floor(max(0.0, uv.y - startV) / lineStepV);
       let stepT = clamp(lineIdx / max(1.0, lineCount - 1.0), 0.0, 1.0);
-      return samplePalette(fract(stepT + colorCv));
+      return samplePaletteEx(fract(stepT + colorCv + palOffset), false, false);
     } else {
-      // Solid mode with palette: uses primary stop or scrubs via color_cv
-      return samplePalette(fract(colorCv));
+      // Solid mode with palette: uses primary stop or scrubs via color_cv + palOffset
+      return samplePaletteEx(fract(colorCv + palOffset), false, false);
     }
   }
 
   // Internal Videonics color swatches
+  let colA = select(u.textColor, u.textColorB, revPal);
+  let colB = select(u.textColorB, u.textColor, revPal);
+
   if (fillMode == 1) {
-    let c = mix(u.textColor, u.textColorB, gradT);
-    return vec4<f32>(shiftHue(c.rgb, colorCv), c.a);
+    let c = mix(colA, colB, gradT);
+    return vec4<f32>(shiftHue(c.rgb, colorCv + palOffset), c.a);
   } else if (fillMode == 2) {
-    let phase = fract(timeSec * cycleSpeed + colorCv + blockU * 0.2 + blockV * 0.2);
+    var phase = cycleT;
+    if (forceStep) {
+      phase = floor(phase * 8.0) / 8.0;
+    }
+    if (revPal) {
+      phase = 1.0 - phase;
+    }
     return vec4<f32>(shiftHue(u.textColor.rgb, phase), u.textColor.a);
   } else if (fillMode == 3) {
-    let lineIdx = i32(floor(max(0.0, uv.y - startV) / lineStepV));
-    let baseC = select(u.textColor, u.textColorB, (lineIdx % 2) == 1);
-    return vec4<f32>(shiftHue(baseC.rgb, colorCv), baseC.a);
+    let baseC = select(colA, colB, (i32(lineIdx) % 2) == 1);
+    return vec4<f32>(shiftHue(baseC.rgb, colorCv + palOffset), baseC.a);
   }
-  return vec4<f32>(shiftHue(u.textColor.rgb, colorCv), u.textColor.a);
+  return vec4<f32>(shiftHue(u.textColor.rgb, colorCv + palOffset), u.textColor.a);
 }
 
 fn overPremult(dst: vec4<f32>, srcPremult: vec4<f32>) -> vec4<f32> {

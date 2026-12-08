@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useEngineStore } from '../../../state/store';
 import {
   GlyphMapEffect,
@@ -30,6 +31,18 @@ export const GlyphMapModal: React.FC<GlyphMapModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<TabKey>('matrix');
   const updateEffect = useEngineStore(s => s.updateEffect);
+  const backdropPressRef = useRef(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleUpdate = (patch: Partial<GlyphMapEffect>) => {
     updateEffect(layerId, nodeId, patch as any);
@@ -47,8 +60,20 @@ export const GlyphMapModal: React.FC<GlyphMapModalProps> = ({
     handleUpdate({ bands: updated });
   };
 
-  return (
-    <div className="gm-modal-overlay" onClick={onClose}>
+  const modalContent = (
+    <div
+      className="gm-modal-overlay"
+      onPointerDown={e => {
+        e.stopPropagation();
+        backdropPressRef.current = e.target === e.currentTarget;
+      }}
+      onClick={e => {
+        if (backdropPressRef.current && e.target === e.currentTarget) {
+          onClose();
+        }
+        backdropPressRef.current = false;
+      }}
+    >
       <div className="gm-modal-window" onClick={e => e.stopPropagation()}>
         {/* Header */}
         <div className="gm-modal-header">
@@ -514,4 +539,6 @@ export const GlyphMapModal: React.FC<GlyphMapModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

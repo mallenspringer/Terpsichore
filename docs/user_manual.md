@@ -8,9 +8,10 @@
 1. [Audio Input & Vocal Processing](#1-audio-input--vocal-processing)
 2. [Spoken Word & Performative Typography](#2-spoken-word--performative-typography)
    - [Text Bank (`TextCue`) *(Placeholder)*](#text-bank-textcue-placeholder)
+   - [TextMaker — Analog Video Character Generator (`TextMaker`)](#textmaker--analog-video-character-generator-textmaker)
    - [Poetry Sequencer (`Poetry Seq`)](#poetry-sequencer-poetry-seq)
    - [Blackout / Erasure Poetry Synthesizer (`Blackout`)](#blackout--erasure-poetry-synthesizer-blackout)
-   - [Text Authoring Markup: Bracket Pinning (`[word]` / `[[word]]`)](#text-authoring-markup-bracket-pinning)
+   - [Text Authoring Markup: Performance Markdown (`.md`) & Bracket Pinning](#text-authoring-markup-performance-markdown-md--bracket-pinning)
 3. [Pre-Existing Core Modules *(Pending Documentation Pass)*](#3-pre-existing-core-modules-pending-documentation-pass)
 
 ---
@@ -31,6 +32,80 @@ Both the Layer Source and Effect versions of `Audio In` include an input-stage n
 
 ### Text Bank (`TextCue`) *(Placeholder)*
 *Multi-bank text storage (`24` banks × up to `64` cards per bank) with per-card triggers (`card_trig`), whole-bank switching (`bank_trig`), MIDI pads, and downstream sync. Full UI and workflow walkthrough to be added in a documentation review pass.*
+
+---
+
+### TextMaker — Analog Video Character Generator (`TextMaker`)
+Located under **Effects → `TextMaker`**. Modeled after classic 1990s broadcast character generators (such as the Videonics TitleMaker), `TextMaker` renders crisp or CRT-degraded title cards, lower thirds, vertical credit rolls, and horizontal crawls from either its built-in text buffer or a live upstream `Text Bank` / `Poetry Seq` feed. Click **Studio ⤢** (or the mini monitor on the node) to open the full **Character Generator Studio** modal.
+
+#### Patch Ports
+- **Inputs:**
+  - `text_in` — Live text stream from `Text Bank` (`TextCue`), `Poetry Seq`, or another `TextMaker`. Automatically overrides the local text buffer while connected.
+  - `video_in` — Optional background video for hardware-style genlock superimposing (replaces the internal background while connected).
+  - `palette_in` — Optional external `ColorPalette` (full multi-stop ramp or individual `col_N_out` channel) or `OpticalSensor` color feed. Stop weights and order are honored across all fill modes.
+  - `wipe_trig` — Trigger pulse (`> 0.5` rising edge) to fire the active page transition and advance a connected upstream `Text Bank` card.
+  - `glow_cv`, `shadow_cv`, `extrude_cv` — Live modulation inputs for Neon Glow, Drop Shadow, and 3D Extrude / Bevel intensity.
+  - `pos_x_cv`, `pos_y_cv` — Modulate horizontal and vertical placement offsets around the active 9-Zone Snap anchor.
+  - `color_cv` — Modulates hue shift (internal swatches) or scrubs the palette phase (when `palette_in` is connected).
+- **Outputs:**
+  - `video_out` — Final composited output (styled text + backdrop + genlock/internal background + analog CRT FX).
+  - `matte_out` — Pure alpha/luminance mask of the title foreground and backdrop box (ideal for `Key Mixer`, `UV Displace`, or downstream compositing).
+  - `text_out` — Stationary Stage-1 stylized character plate (post-transition and edge FX, pre-scroll/backdrop) for chaining into downstream text or distortion modules.
+
+#### 1:1 Studio Monitor, 9-Zone Snap & Layout Modes
+- **1:1 Canvas Preview:** Renders through the exact same typography engine and output resolution as the live WebGPU canvas so line wrapping, font scale, alignment, and palette effects match what appears on screen. Toggle **Safe Guides** to view the dashed **90% Action Safe** (outer) and **80% Title Safe** (inner amber) broadcast boundaries. Drag directly on the preview monitor to reposition text, or click **Center** to reset.
+- **9-Zone Snap (`TL`–`BR`):** Quickly anchors the text block to any of 9 broadcast grid zones (`Pos X` / `Pos Y` add fine offset `-1.00` to `+1.00` around the chosen anchor; double-click any slider to reset).
+- **Layout Modes:**
+  - **`Page`:** Standard static title card positioned at `Snap Zone + Pos X/Y`.
+  - **`Lower 3rd`:** Shifts the title block into the broadcast lower-third safe band with fine `Pos X/Y` trim.
+  - **`Vertical Roll`:** Continuous vertical credit scroll at **`Scroll Speed`** (`-2.0` to `+2.0`, negative reverses direction).
+  - **`Horiz Crawl`:** Collapses multi-line text into a single bullet-separated (`•`) ticker scrolling horizontally across `Pos Y`.
+
+#### Typography, Bitmap Stretch & Header Line 1
+- **Font Families:** `Broadcast Sans` (heavy impact sans), `Slab Serif`, `VCR OSD` (monospace on-screen display), `Brush Script`, and `LCD Digital`.
+- **Glyph Stretch (`1x Normal` | `2x Wide` | `2x Tall`):** Authentic hardware character-ROM horizontal or vertical aspect stretching (`1.65×`), factored directly into line wrapping.
+- **Alignment & Case:** `Left` (`12%` margin), `Center`, or `Right` (`88%` margin), plus **`ALL CAPS`** toggle, **`Font Size`** (`16–120 px`), **`Tracking`** (`-2` to `20 px`), and **`Line Height`** (`0.90×–2.20×`).
+- **Header L1 Scale:** Independently scales the first line (`1.00×–2.50×`) and tints it with the dedicated **`Header L1`** color channel (when not overridden by an external `palette_in`).
+- **Character ROM Symbols:** Click any retro glyph (`★ ♪ ♥ ► ◄ ▲ ▼ █ ◆ • © ™`) under the title buffer to insert it directly into local text.
+
+#### Videonics 32-Color Matrix, Palette Modes & Color Cycle Controls
+Select any target channel tab (`Text Fill`, `Text Grad B`, `Header L1`, `Outline`, `Shadow`, `3D Extrude`, `Glow`, `Box Fill`, `Box Border`, `BG Color A`, `BG Color B`), then pick from the 32 NTSC hardware swatches or fine-tune with the custom color picker and **`Alpha`** slider.
+
+- **Color / Palette Modes (`Color / Pal Mode`):**
+  - **`Solid`:** Uniform face color (`Text Fill`, or primary/scrubbed stop when `palette_in` is connected).
+  - **`Gradient`:** Smooth blend across **`Text Fill` → `Text Grad B`** (or the full weighted `palette_in` ramp) along **`Per-Line V`**, **`Full Block V`**, or **`Horizontal`**.
+  - **`Color Cycle`:** Animated transition through the connected `palette_in` (or a full hue rotation of `Text Fill` without `palette_in`) at **`Cycle Speed`** (`0.00–5.00 Hz`):
+    - **Cycle Pattern:** Choose **`Uniform`** (entire text transitions together as one solid color), **`Sweep ↑`** (bottom-to-top wave), **`Sweep ↓`** (top-to-bottom wave), **`Sweep →`** (left-to-right), **`Sweep ←`** (right-to-left), **`Per-Line`** (cascading line-by-line phase stagger), or **`Diagonal`**.
+    - **Cycle Curve:** Choose **`Smooth Fade`** (seamless cyclic interpolation with zero wrap pop), **`Hard Step`** (crisp discrete color snaps), or **`Ping-Pong`** (triangle bounce forward and back through the palette).
+    - **Wave Spread (`0%–200%`):** Available for all non-uniform spatial patterns to control how wide or compressed the traveling color wave spans across the text.
+  - **`Line Step`:** Assigns each wrapped line a distinct stop along the palette (or alternates `Text Fill` / `Text Grad B` internally).
+- **Palette Tuning Controls:**
+  - **Live Palette Strip:** Displays the active incoming `palette_in` ramp in real time inside the Studio panel.
+  - **`Phase Offset` (`0%–100%`) & `⇄ Rev`:** Shift the starting point along the palette/gradient or flip its direction.
+  - **`Pal Interp` (`Auto` | `Linear` | `Smooth` | `Stepped`):** Override the connected `ColorPalette`'s interpolation curve directly inside `TextMaker`.
+
+#### Character Edge FX, Backdrop Boxes & Internal Background
+- **Edge Effects:** Independently toggle and dial **`Hard Outline`**, **`Drop Shadow (CV)`** (depth + `0–360°` angle), **`3D Extrude / Bevel (CV)`** (shaded depth + `0–360°` angle), and **`Neon Glow (CV)`** (with **`Text Color`** match toggle or manual glow swatch).
+- **Backdrop Box (`None` | `Tight Box` | `Full Banner` | `Line Strips`):** Adds broadcast title plates behind the text with adjustable **`Box Border`** thickness (`0–100%`).
+- **Internal BG (`Transparent` | `Solid` | `2-Tone Grad` | `Color Bars`):** Active when `video_in` is disconnected. Defaults to **Transparent** so titles overlay cleanly onto lower layers.
+
+#### Page Transitions & Duration Control
+- **Transition Modes:** `Cut`, `Crossfade` (premultiplied alpha, zero black dip), `Fade Out/In` (fades through transparent), `Typewriter` (with `Block █`, `Underscore _`, or `None` cursor), `Wipe L→R`, `Venetian` (12 horizontal slats), and `Slide Up`.
+- **Trans Duration (`0.05s` – `30.0s`):** Uses a **logarithmic slider** for fine control on short broadcast transitions (`0.05s–1.5s`) while reaching slow theatrical fades up to `30` seconds. Click directly on the numeric duration box to type any exact value in seconds (`Enter` to apply, double-click the slider to reset to `0.60s`).
+- **Triggering:** Click **⚡ TRIG** on the node, press the assigned **`Trig Key`**, click **⚡ Trigger Transition** in the Studio header, or send a rising pulse to **`wipe_trig`**.
+
+#### Analog Video / NTSC Degradation Rack
+Cycle the master mode button (**`On (Full)`** → **`Text Only`** → **`Off`**):
+- **`On (Full)`:** Applies active analog shaders across both the title and incoming `video_in` footage.
+- **`Text Only`:** Degrades the typography and backdrop while leaving underlying `video_in` footage crisp and untouched.
+- **`Off`:** Clean digital bypass.
+
+Individual rack effects: **`Pixel Grid / 240p`** (retro downsample), **`NTSC Chroma Bleed`** (horizontal R/B composite smear), **`CRT Scanlines`**, **`H-Sync Tape Jitter`** (line tear & sync wobble), and **`Analog Luma Snow / RF Grain`**.
+
+> **Live Patching Tips:**
+> 1. Wire **`Text Bank.text_out` → `TextMaker.text_in`** and pulse **`TextMaker.wipe_trig`** from a `Step Sequencer`, `Audio Gate`, or `OpticalSensor` to auto-advance cards with synchronized page transitions.
+> 2. Set **Analog CRT FX** to **`Text Only`** when genlocking over crisp camera footage (`video_in`) so only the broadcast title gets scanlines and chroma bleed.
+> 3. Pair **`Color Cycle` (`Uniform` + `Ping-Pong`)** with a slow **`0.05–0.2 Hz`** speed and **`10–30s` Crossfade** duration for hypnotic, slow-breathing gallery titles.
 
 ---
 
@@ -91,20 +166,29 @@ When wired from `Text Bank.text_out -> Blackout.text_in`, two separate stepping 
 
 ---
 
-### Text Authoring Markup: Bracket Pinning
-*(For `Text Bank` cards and local text used with `Blackout`)*
+### Text Authoring Markup: Performance Markdown (`.md`) & Bracket Pinning
+*(Supported across `Text Bank`, `TextMaker`, `Poetry Seq`, `Blackout`, and `Glyph Map`)*
 
-You can embed lightweight bracket markup inside `Text Bank` cards or Blackout source text to control which words are protected or pre-censored while performing. The outer brackets are stripped cleanly from the rendered typography:
+**Text Bank (`TextCue`)** accepts both **`.txt`** and **`.md`** files via file picker or drag-and-drop, and all downstream text modules share a lightweight **Performance Markdown** parser (toggleable per bank/node via **`MD: ON / OFF`**):
 
-| Syntax | Behavior | Example Input | Rendered Words & Behavior |
+| Syntax | Behavior | Example Input | Downstream Rendering |
 | :--- | :--- | :--- | :--- |
-| `[word]` or `[multi word phrase]` | **Anchor / Pin Visible:** Words inside single brackets always remain visible and are exempt from density/entropy/walk erasure (unless forced off via an optional *"Ignore Locks"* toggle). | `The [river] remembers [every stone]` | `The` and `remembers` can be redacted normally; **`river`** and **`every stone`** stay anchored on screen. |
-| `[[word]]` or `[[phrase]]` | **Pre-Redacted:** Always starts censored/erased regardless of low density settings (except during explicit unmasked inspection or *Glimpse Flash* full-page overrides). | `Under [[classified]] glass` | **`classified`** renders censored from `0%` density upward. |
-| `\[` or `\]` | **Literal Brackets:** Backslash-escape if you intentionally want square brackets rendered on canvas. | `\[Exhibit A\]` | Renders `[Exhibit A]` verbatim. |
+| `# Title` / `## Sub` / `### Minor` | **Heading Levels 1–3** *(requires space after `#`)* | `# Interregnum` | Automatically scales font size (`H1`–`H3`) and activates **`Header L1`** color in `TextMaker` without forcing header styling onto body stanza cards. |
+| `**bold**` / `*italic*` / `***both***` | **Inline Emphasis** *(non-whitespace inner edges; `* * *` stays literal)* | `into **three hundred** *kings*` | Renders styled per-run fonts in `TextMaker`, `Text Bank`, and `Blackout`; preserved across word splits in `Poetry Seq`; cleanly stripped in `Glyph Map`. |
+| `---` *(alone on a line)* | **Explicit Card Divider** *(file import)* | `Stanza 1\n\nStanza 2\n---\nNext Card` | Splits cards on `---` while preserving blank lines between stanzas inside a single card. (Leading YAML frontmatter is stripped automatically.) |
+| `<!-- stage note -->` | **Unspoken Cue Comment** | `<!-- slow fade 10s -->` | Silently stripped before rendering, Typewriter counting, and `Poetry Seq` stepping. |
+| `[word]` / `[phrase]` | **`Blackout` Anchor / Pin Visible** | `The [river] remembers` | Pinned visible in `Blackout`; brackets cleanly stripped in `TextMaker`, `Text Bank`, `Poetry Seq`, and `Glyph Map` so one shared bank drives all modules cleanly. |
+| `[[word]]` / `[[phrase]]` | **`Blackout` Pre-Redacted** | `Under [[classified]] glass` | Starts censored from `0%` density in `Blackout`; brackets stripped cleanly elsewhere. |
+| `\#`, `\*`, `\[`, `\]` | **Literal Escapes** | `\#3 \[Exhibit A\]` | Renders `#3 [Exhibit A]` verbatim. |
+
+#### `.md` Import Workflows in `Text Bank`
+- **Single Bank (`📂 Import .txt / .md` or drag onto a Bank):** Imports cards into the selected bank. If the file contains `---` dividers, cards split at each `---` (keeping multi-stanza poems intact); otherwise splits on blank lines (or single lines).
+- **Multi-Bank Anthology (`📚 # → Banks`):** Splits a single `.md` anthology across sequential banks wherever a top-level `# Heading` begins, naming each bank from its heading and populating its cards automatically.
 
 #### Authoring Tips for Live Shows
-1. Use single brackets sparingly (`2–5` structural anchors per card) so `Entropy Reroll` still discovers surprising poems around fixed thematic spine words.
-2. When sharing a single `Text Bank` card between `TextMaker` (clean reading) and `Blackout` (erasure), note whether other text renderers display literal brackets cleanly — keep `[bracket]` markup primarily in dedicated Blackout banks until shared bracket-stripping is enabled globally if desired.
+1. Use `# Title` on your opening card and plain lines for body stanzas—`TextMaker` automatically applies your **Header L1 Scale & Color** only to title cards while keeping stanzas in body style.
+2. Wrap `[anchor]` words sparingly (`2–5` per card) in a shared `Text Bank`—`Blackout` honors the pins while `TextMaker` and `Glyph Map` read the clean text with zero stray brackets.
+3. Keep `<!-- lighting / timing cue -->` notes directly inside your `.md` script; they remain visible in the `Text Bank` editor without ever projecting onto the canvas.
 
 ---
 
@@ -112,5 +196,5 @@ You can embed lightweight bracket markup inside `Text Bank` cards or Blackout so
 *Sections below will be filled out during scheduled manual review passes:*
 - `Audio Gate`, `Audio to CV`, `Spectral Splitter`, `Oscilloscope`, `Waterfall Spectrogram`
 - `Vocal Env` (`SpeechEnvelopeTracker`), `Pitch Track` (`VocalPitchTracker`), `Vowel Track` (`VowelFormantTracker`), `Vocal Console` (`SpokenWordVisualizer`)
-- `TextMaker`, `Glyph Map`, `Outline`, `Luma Bands`, `Chroma Bands`
+- `Glyph Map`, `Outline`, `Luma Bands`, `Chroma Bands`
 - `Grass Field`, `Arabesque`, `Particle Cloud`, `Feedback Pro`, `Bad Analog`, `Data Mosh`, `Key Mixer`, `UV Displace`

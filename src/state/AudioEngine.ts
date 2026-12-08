@@ -596,6 +596,24 @@ export class AudioEngine {
   public get masterMuted() { return this._masterMuted; }
 
   /**
+   * Taps the master audio output into a MediaStream for video recording.
+   */
+  public createMasterAudioStream(): { stream: MediaStream; dispose: () => void } {
+    const dest = this.context.createMediaStreamDestination();
+    this.masterGain.connect(dest);
+    return {
+      stream: dest.stream,
+      dispose: () => {
+        try {
+          this.masterGain.disconnect(dest);
+        } catch {
+          // Ignore if already disconnected
+        }
+      },
+    };
+  }
+
+  /**
    * Creates or updates a processing chain for an AudioTransformer module
    */
   public updateTransformerNode(nodeId: string, params: {

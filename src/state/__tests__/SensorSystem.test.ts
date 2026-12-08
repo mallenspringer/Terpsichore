@@ -1,6 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useEngineStore } from '../store';
-import { SensorEngine } from '../../sensor/SensorEngine';
+import {
+  SensorEngine,
+  computePerspectiveProximity,
+  proximityToImageY,
+  mapVelocityToCV
+} from '../../sensor/SensorEngine';
+import { getOpticalSensorPorts } from '../../components/NodeGraph/portDefs';
 import { SignalDispatcher } from '../SignalDispatcher';
 import { createDefaultEffect } from '../moduleFactory';
 import { LayerState, OpticalSensorEffect, SensorZoneConfig } from '../types';
@@ -321,6 +327,263 @@ describe('Sensor System', () => {
 
       expect(out.gate).toBe(1.0);
       expect(out.trig).toBe(1.0);
+    });
+  });
+
+  describe('Proximity Sensor & 3-Line Perspective Homography', () => {
+    it('linearizes perspective foreshortening using 3-line cross-ratio', () => {
+      // Suppose Far is at y=0.2, Mid (50% IRL) is at y=0.4 (foreshortened toward Far), Near is at y=0.8
+      const farY = 0.2;
+      const midY = 0.4;
+      const nearY = 0.8;
+
+      expect(computePerspectiveProximity(0.2, farY, midY, nearY)).toBeCloseTo(0.0, 5);
+      expect(computePerspectiveProximity(0.4, farY, midY, nearY)).toBeCloseTo(0.5, 5);
+      expect(computePerspectiveProximity(0.8, farY, midY, nearY)).toBeCloseTo(1.0, 5);
+
+      // Halfway in pixels (y=0.5) is actually CLOSER than 50% IRL because Mid (50% IRL) is at y=0.4
+      const pAtPixelMid = computePerspectiveProximity(0.5, farY, midY, nearY);
+      expect(pAtPixelMid).toBeGreaterThan(0.5);
+      expect(pAtPixelMid).toBeLessThan(1.0);
+
+      // Inverse round-trip check
+      for (const p of [0, 0.25, 0.5, 0.75, 1.0]) {
+        const y = proximityToImageY(p, farY, midY, nearY);
+        expect(computePerspectiveProximity(y, farY, midY, nearY)).toBeCloseTo(p, 4);
+      }
+    });
+
+    it('tracks the closest person, respects holdLastValue, and fires directional threshold triggers', () => {
+      const engine = SensorEngine.getInstance();
+      const w = 320;
+      const h = 180;
+      const totalBytes = w * h * 4;
+      const bg = new Uint8ClampedArray(totalBytes); // solid dark background (0,0,0)
+
+      const paintBand = (buf: Uint8ClampedArray, yStartNorm: number, yEndNorm: number) => {
+        const y0 = Math.floor(yStartNorm * h);
+        const y1 = Math.floor(yEndNorm * h);
+        for (let y = y0; y < y1; y++) {
+          for (let x = 80; x < 240; x++) {
+            const idx = (y * w + x) * 4;
+            buf[idx] = 220;
+            buf[idx + 1] = 220;
+            buf[idx + 2] = 220;
+            buf[idx + 3] = 255;
+          }
+        }
+      };
+
+      const proxZone: SensorZoneConfig = {
+        id: 'prox_test_1',
+        name: 'Stage Corridor',
+        type: 'proximity',
+        algorithm: 'proximity',
+        color: '#00e5ff',
+        enabled: true,
+        x: 0.1,
+        y: 0.1,
+        width: 0.8,
+        height: 0.8,
+        farY: 0.1,
+        midY: 0.35,
+        nearY: 0.9,
+        proximityTrackMode: 'closest',
+        holdLastValue: false,
+        proximityThresholds: [
+          { id: 't1', name: 'T1', y: 0.35, direction: 'approaching' }, // 50% IRL
+          { id: 't2', name: 'T2', y: 0.35, direction: 'receding' }     // 50% IRL
+        ],
+        sensitivity: 0.5,
+        threshold: 0.3,
+        smoothing: 0.0
+      };
+
+      const out = {
+        motion: 0,
+        rawMotion: 0,
+        gate: 0,
+        trig: 0,
+        r: 0,
+        g: 0,
+        b: 0,
+        hue: 0,
+        sat: 0,
+        luma: 0,
+        proximity: 0,
+        rawProximity: 0,
+        detectedY: -1,
+        thresholdTrigs: [0, 0, 0, 0]
+      };
+
+      // Frame 1: Empty room -> initializes threshold sides as 'far', proximity = 0
+      const frameEmpty = new Uint8ClampedArray(totalBytes);
+      (engine as any).processProximitySensor(proxZone, frameEmpty, bg, w, h, out, 1000);
+      expect(out.gate).toBe(0);
+      expect(out.proximity).toBe(0);
+
+      // Frame 2: Two people — one far (y=0.15..0.25), one near (y=0.55..0.75)
+      // Closest mode should lock onto y~0.75 (past midY=0.35 -> proximity > 0.5)
+      const frameTwoPeople = new Uint8ClampedArray(totalBytes);
+      paintBand(frameTwoPeople, 0.15, 0.25);
+      paintBand(frameTwoPeople, 0.55, 0.75);
+      (engine as any).processProximitySensor(proxZone, frameTwoPeople, bg, w, h, out, 1400);
+
+      expect(out.gate).toBe(1.0);
+      expect(out.proximity).toBeGreaterThan(0.75);
+      expect(out.thresholdTrigs[0]).toBe(1.0); // T1 (approaching) fired!
+      expect(out.thresholdTrigs[1]).toBe(0.0); // T2 (receding) did NOT fire!
+      expect(out.trig).toBe(1.0);
+
+      // Frame 3: Person backs up to far (y=0.12..0.20) -> crosses 50% IRL receding
+      const frameFar = new Uint8ClampedArray(totalBytes);
+      paintBand(frameFar, 0.12, 0.20);
+      (engine as any).processProximitySensor(proxZone, frameFar, bg, w, h, out, 1800);
+
+      expect(out.proximity).toBeLessThan(0.35);
+      expect(out.thresholdTrigs[0]).toBe(0.0); // T1 expired & approaching only
+      expect(out.thresholdTrigs[1]).toBe(1.0); // T2 (receding) fired!
+
+      // Frame 4: Empty room with holdLastValue = false -> drops to 0
+      (engine as any).processProximitySensor(proxZone, frameEmpty, bg, w, h, out, 2200);
+      expect(out.gate).toBe(0);
+      expect(out.proximity).toBe(0);
+
+      // Frame 5 & 6: Detect near, then empty with holdLastValue = true -> holds value
+      const holdZone: SensorZoneConfig = { ...proxZone, id: 'prox_hold', holdLastValue: true };
+      (engine as any).processProximitySensor(holdZone, frameTwoPeople, bg, w, h, out, 2600);
+      const heldProx = out.proximity;
+      expect(heldProx).toBeGreaterThan(0.75);
+
+      (engine as any).processProximitySensor(holdZone, frameEmpty, bg, w, h, out, 3000);
+      expect(out.gate).toBe(0);
+      expect(out.proximity).toBeCloseTo(heldProx, 4);
+    });
+
+    it('dispatches prox_out and t1_trig..t4_trig in SignalDispatcher', () => {
+      const engine = SensorEngine.getInstance();
+      const proxCfg: SensorZoneConfig = {
+        id: 'zone_prox_dispatch',
+        name: 'Prox Dispatch',
+        type: 'proximity',
+        algorithm: 'proximity',
+        color: '#00e5ff',
+        enabled: true,
+        x: 0.1,
+        y: 0.1,
+        width: 0.8,
+        height: 0.8,
+        farY: 0.1,
+        midY: 0.35,
+        nearY: 0.9,
+        sensitivity: 0.5,
+        threshold: 0.3,
+        smoothing: 0.2
+      };
+      useEngineStore.getState().addSensorZone(proxCfg);
+
+      engine.getAllSignals().set('zone_prox_dispatch', {
+        motion: 0.12,
+        rawMotion: 0.12,
+        gate: 1.0,
+        trig: 1.0,
+        r: 0,
+        g: 0,
+        b: 0,
+        hue: 0,
+        sat: 0,
+        luma: 0,
+        proximity: 0.65,
+        rawProximity: 0.65,
+        velocity: -0.45,
+        rawVelocity: -0.5,
+        detectedY: 0.6,
+        thresholdTrigs: [0, 1.0, 0, 1.0]
+      });
+
+      const optNode: OpticalSensorEffect = {
+        id: 'opt_prox',
+        type: 'OpticalSensor',
+        sensorId: 'zone_prox_dispatch',
+        gain: 1.0,
+        threshold: 0.5
+      };
+
+      const testLayer: LayerState = {
+        id: 'layer_prox',
+        name: 'Prox Layer',
+        source: { type: 'None' } as any,
+        effects: [optNode],
+        modulators: {},
+        opacity: 1.0,
+        blendMode: 'normal',
+        graph: { edges: [] },
+        signalValues: {}
+      };
+
+      useEngineStore.setState({
+        layers: { layer_prox: testLayer },
+        layerOrder: ['layer_prox'],
+        activeLayerId: 'layer_prox'
+      });
+
+      const dispatcher = SignalDispatcher.getInstance();
+      dispatcher.compileLayer(testLayer);
+      dispatcher.execute(true);
+
+      const sigs = dispatcher.getLatestSignals('layer_prox');
+      expect(sigs['opt_prox.prox_out']).toBeCloseTo(0.65, 3);
+      expect(sigs['opt_prox.vel_out']).toBeCloseTo(-0.45, 3);
+      expect(sigs['opt_prox.gate_out']).toBe(1.0); // corridor presence, not motion >= threshold
+      expect(sigs['opt_prox.t1_trig']).toBe(0.0);
+      expect(sigs['opt_prox.t2_trig']).toBe(1.0);
+      expect(sigs['opt_prox.t3_trig']).toBe(0.0);
+      expect(sigs['opt_prox.t4_trig']).toBe(1.0);
+    });
+
+    it('maps velocity through floor deadzone and ceiling saturation', () => {
+      // Floor = 0.1, Ceiling = 1.1 -> span = 1.0
+      expect(mapVelocityToCV(0.05, 0.1, 1.1)).toBe(0);
+      expect(mapVelocityToCV(-0.09, 0.1, 1.1)).toBe(0);
+      expect(mapVelocityToCV(0.6, 0.1, 1.1)).toBeCloseTo(0.5, 5);
+      expect(mapVelocityToCV(-0.6, 0.1, 1.1)).toBeCloseTo(-0.5, 5);
+      expect(mapVelocityToCV(2.5, 0.1, 1.1)).toBe(1.0);
+      expect(mapVelocityToCV(-2.5, 0.1, 1.1)).toBe(-1.0);
+    });
+
+    it('generates dynamic OpticalSensor output ports per sensor type and threshold count', () => {
+      // Unassigned -> motion_out, gate_out, trig_out
+      expect(getOpticalSensorPorts(undefined).map(p => p.id)).toEqual(['motion_out', 'gate_out', 'trig_out']);
+
+      // Chrominance -> color + palette + gate/trig (no motion/prox/vel)
+      const chromaPorts = getOpticalSensorPorts({
+        id: 'c1', name: 'Color', type: 'rect', algorithm: 'chrominance',
+        color: '#fff', enabled: true, sensitivity: 0.5, threshold: 0.3, smoothing: 0.2
+      }).map(p => p.id);
+      expect(chromaPorts).toContain('hue_cv');
+      expect(chromaPorts).toContain('palette_out');
+      expect(chromaPorts).not.toContain('prox_out');
+      expect(chromaPorts).not.toContain('vel_out');
+
+      // Proximity with 1 threshold line -> prox_out, vel_out, gate_out, t1_trig ONLY
+      const prox1 = getOpticalSensorPorts({
+        id: 'p1', name: 'Prox 1', type: 'proximity', algorithm: 'proximity',
+        color: '#0ff', enabled: true, sensitivity: 0.5, threshold: 0.3, smoothing: 0.2,
+        proximityThresholds: [{ id: 'a', name: 'T1', y: 0.5, direction: 'both' }]
+      }).map(p => p.id);
+      expect(prox1).toEqual(['prox_out', 'vel_out', 'gate_out', 't1_trig']);
+
+      // Proximity with 3 threshold lines -> t1..t3 only
+      const prox3 = getOpticalSensorPorts({
+        id: 'p3', name: 'Prox 3', type: 'proximity', algorithm: 'proximity',
+        color: '#0ff', enabled: true, sensitivity: 0.5, threshold: 0.3, smoothing: 0.2,
+        proximityThresholds: [
+          { id: 'a', name: 'T1', y: 0.3, direction: 'both' },
+          { id: 'b', name: 'T2', y: 0.5, direction: 'approaching' },
+          { id: 'c', name: 'T3', y: 0.7, direction: 'receding' }
+        ]
+      }).map(p => p.id);
+      expect(prox3).toEqual(['prox_out', 'vel_out', 'gate_out', 't1_trig', 't2_trig', 't3_trig']);
     });
   });
 });

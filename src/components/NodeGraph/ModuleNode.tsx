@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { PORT_DEFS, SIGNAL_COLORS, PortDef } from './portDefs';
+import { PORT_DEFS, SIGNAL_COLORS, PortDef, getOpticalSensorPorts } from './portDefs';
 import { ControlRowDef, RowCtx, EffectCtx } from './moduleControls';
 import { 
   SpawnEffect, StepSequencerEffect, AudioSourceEffect, OscilloscopeEffect, SpectralSplitterEffect, WaterfallSpectrogramEffect,
@@ -85,9 +85,16 @@ export function ModuleNode({
 }: ModuleNodeProps) {
   const expandedGroups = React.useMemo(() => new Set<string>(nodeState.expandedGroups || []), [nodeState.expandedGroups]);
   const rawPorts = PORT_DEFS[moduleType] || [];
+  const sensorZones = useEngineStore(s => s.sensorSystem?.sensors);
   
-  // Filter ports for InterLayer modules based on portCount
+  // Filter/compute dynamic ports for InterLayer & OpticalSensor modules
   const ports = (() => {
+    if (moduleType === 'OpticalSensor') {
+      const sensorId = (rowCtx as any).effect?.sensorId;
+      const sensor = sensorZones?.find(s => s.id === sensorId);
+      return getOpticalSensorPorts(sensor);
+    }
+
     const isInterLayer = moduleType === 'InterLayerOutput' || moduleType === 'InterLayerInput';
     if (!isInterLayer) return rawPorts;
     

@@ -1,3 +1,5 @@
+import { SensorZoneConfig } from '../../state/types';
+
 export type SignalType = 'video' | 'modulation' | 'trigger' | 'audio' | 'red' | 'green' | 'blue' | 'midi' | 'generic' | 'trajectory' | 'pitchHz' | 'palette' | 'text';
 
 export interface PortDef {
@@ -512,9 +514,9 @@ export const PORT_DEFS: Record<string, PortDef[]> = {
   ],
   VideoMixer: [
     { id: 'v1_in', label: 'V1 In', direction: 'in', signalType: 'video', group: 'V1', alwaysShow: true },
-    { id: 'v2_in', label: 'V2 In', direction: 'in', signalType: 'video', group: 'V2' },
-    { id: 'v3_in', label: 'V3 In', direction: 'in', signalType: 'video', group: 'V3' },
-    { id: 'v4_in', label: 'V4 In', direction: 'in', signalType: 'video', group: 'V4' },
+    { id: 'v2_in', label: 'V2 In', direction: 'in', signalType: 'video', group: 'V2', alwaysShow: true },
+    { id: 'v3_in', label: 'V3 In', direction: 'in', signalType: 'video', group: 'V3', alwaysShow: true },
+    { id: 'v4_in', label: 'V4 In', direction: 'in', signalType: 'video', group: 'V4', alwaysShow: true },
     { id: 'v1_cv', label: 'V1 Lvl', direction: 'in', signalType: 'modulation', group: 'V1', alwaysShow: true },
     { id: 'v2_cv', label: 'V2 Lvl', direction: 'in', signalType: 'modulation', group: 'V2' },
     { id: 'v3_cv', label: 'V3 Lvl', direction: 'in', signalType: 'modulation', group: 'V3' },
@@ -643,15 +645,21 @@ export const PORT_DEFS: Record<string, PortDef[]> = {
   ],
   OpticalSensor: [
     { id: 'motion_out',  label: 'Motion Out', direction: 'out', signalType: 'modulation', priority: 0 },
-    { id: 'gate_out',    label: 'Gate Out',   direction: 'out', signalType: 'trigger',    priority: 1 },
-    { id: 'trig_out',    label: 'Trig Out',   direction: 'out', signalType: 'trigger',    priority: 2 },
-    { id: 'hue_cv',      label: 'Hue Out',    direction: 'out', signalType: 'modulation', priority: 3 },
-    { id: 'sat_cv',      label: 'Sat Out',    direction: 'out', signalType: 'modulation', priority: 4 },
-    { id: 'luma_cv',     label: 'Luma Out',   direction: 'out', signalType: 'modulation', priority: 5 },
-    { id: 'palette_out', label: 'Palette Out',direction: 'out', signalType: 'palette',    priority: 6 },
-    { id: 'r_out',       label: 'R Out',      direction: 'out', signalType: 'modulation', priority: 7 },
-    { id: 'g_out',       label: 'G Out',      direction: 'out', signalType: 'modulation', priority: 8 },
-    { id: 'b_out',       label: 'B Out',      direction: 'out', signalType: 'modulation', priority: 9 },
+    { id: 'prox_out',    label: 'Prox CV',    direction: 'out', signalType: 'modulation', priority: 1 },
+    { id: 'vel_out',     label: 'Vel CV',     direction: 'out', signalType: 'modulation', priority: 2, bipolar: true },
+    { id: 'gate_out',    label: 'Gate Out',   direction: 'out', signalType: 'trigger',    priority: 3 },
+    { id: 'trig_out',    label: 'Trig Out',   direction: 'out', signalType: 'trigger',    priority: 4 },
+    { id: 't1_trig',     label: 'T1 Trig',    direction: 'out', signalType: 'trigger',    priority: 5 },
+    { id: 't2_trig',     label: 'T2 Trig',    direction: 'out', signalType: 'trigger',    priority: 6 },
+    { id: 't3_trig',     label: 'T3 Trig',    direction: 'out', signalType: 'trigger',    priority: 7 },
+    { id: 't4_trig',     label: 'T4 Trig',    direction: 'out', signalType: 'trigger',    priority: 8 },
+    { id: 'hue_cv',      label: 'Hue Out',    direction: 'out', signalType: 'modulation', priority: 9 },
+    { id: 'sat_cv',      label: 'Sat Out',    direction: 'out', signalType: 'modulation', priority: 10 },
+    { id: 'luma_cv',     label: 'Luma Out',   direction: 'out', signalType: 'modulation', priority: 11 },
+    { id: 'palette_out', label: 'Palette Out',direction: 'out', signalType: 'palette',    priority: 12 },
+    { id: 'r_out',       label: 'R Out',      direction: 'out', signalType: 'modulation', priority: 13 },
+    { id: 'g_out',       label: 'G Out',      direction: 'out', signalType: 'modulation', priority: 14 },
+    { id: 'b_out',       label: 'B Out',      direction: 'out', signalType: 'modulation', priority: 15 },
   ],
   StepSequencer: [
     { id: 'global_out', label: 'Seq Out', direction: 'out', signalType: 'modulation', priority: 0 },
@@ -696,6 +704,56 @@ export const SOURCE_WIRE_COLOR: Record<string, string> = {
   NoiseSource:    '#f5c518',
   ColorNoise:     '#f5c518',
 };
+
+export function getOpticalSensorPorts(sensor?: SensorZoneConfig): PortDef[] {
+  if (!sensor) {
+    return [
+      { id: 'motion_out', label: 'Motion Out', direction: 'out', signalType: 'modulation', priority: 0 },
+      { id: 'gate_out',   label: 'Gate Out',   direction: 'out', signalType: 'trigger',    priority: 1 },
+      { id: 'trig_out',   label: 'Trig Out',   direction: 'out', signalType: 'trigger',    priority: 2 },
+    ];
+  }
+
+  if (sensor.type === 'proximity') {
+    const ports: PortDef[] = [
+      { id: 'prox_out', label: 'Prox CV',  direction: 'out', signalType: 'modulation', priority: 0 },
+      { id: 'vel_out',  label: 'Vel CV',   direction: 'out', signalType: 'modulation', priority: 1, bipolar: true },
+      { id: 'gate_out', label: 'Gate Out', direction: 'out', signalType: 'trigger',    priority: 2 },
+    ];
+    const thresholds = (sensor.proximityThresholds || []).slice(0, 4);
+    thresholds.forEach((line, idx) => {
+      ports.push({
+        id: `t${idx + 1}_trig`,
+        label: `${line.name || `T${idx + 1}`} Trig`,
+        direction: 'out',
+        signalType: 'trigger',
+        priority: 3 + idx,
+      });
+    });
+    return ports;
+  }
+
+  if (sensor.algorithm === 'chrominance') {
+    return [
+      { id: 'hue_cv',      label: 'Hue Out',     direction: 'out', signalType: 'modulation', priority: 0 },
+      { id: 'sat_cv',      label: 'Sat Out',     direction: 'out', signalType: 'modulation', priority: 1 },
+      { id: 'luma_cv',     label: 'Luma Out',    direction: 'out', signalType: 'modulation', priority: 2 },
+      { id: 'palette_out', label: 'Palette Out', direction: 'out', signalType: 'palette',    priority: 3 },
+      { id: 'r_out',       label: 'R Out',       direction: 'out', signalType: 'modulation', priority: 4 },
+      { id: 'g_out',       label: 'G Out',       direction: 'out', signalType: 'modulation', priority: 5 },
+      { id: 'b_out',       label: 'B Out',       direction: 'out', signalType: 'modulation', priority: 6 },
+      { id: 'gate_out',    label: 'Gate Out',    direction: 'out', signalType: 'trigger',    priority: 7 },
+      { id: 'trig_out',    label: 'Trig Out',    direction: 'out', signalType: 'trigger',    priority: 8 },
+    ];
+  }
+
+  // Default: motion rect, motion circle, or line tripwire
+  return [
+    { id: 'motion_out', label: 'Motion Out', direction: 'out', signalType: 'modulation', priority: 0 },
+    { id: 'gate_out',   label: 'Gate Out',   direction: 'out', signalType: 'trigger',    priority: 1 },
+    { id: 'trig_out',   label: 'Trig Out',   direction: 'out', signalType: 'trigger',    priority: 2 },
+  ];
+}
 
 export function getPrimaryOutput(moduleType: string): PortDef | null {
   const ports = PORT_DEFS[moduleType] || [];

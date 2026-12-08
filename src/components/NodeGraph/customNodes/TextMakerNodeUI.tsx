@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
 import { useEngineStore } from '../../../state/store';
-import { TextMakerEffect, TextCueSource } from '../../../state/types';
+import { TextMakerEffect, TextCueSource, ColorPaletteEffect } from '../../../state/types';
 import { stepTextCueCard } from '../../../utils/textCueUtils';
+import { stripRichText } from '../../../utils/richTextParser';
 import { getFontCssStack } from '../../../renderer/TextMakerRenderer';
+import { calculatePalettePositions } from '../../../renderer/Renderer';
+import { SignalDispatcher } from '../../../state/SignalDispatcher';
 import { KeyMappingRow } from '../controls/controlHelpers';
-import { TextMakerModal } from './TextMakerModal';
+import { TextMakerModal, ResolvedPreviewPalette } from './TextMakerModal';
 import './TextMakerNodeUI.css';
 
 interface TextMakerNodeUIProps {
@@ -58,10 +61,58 @@ export const TextMakerNodeUI: React.FC<TextMakerNodeUIProps> = ({
   // Check connected inputs
   const edges = layer?.graph?.edges || [];
   const textInEdge = edges.find(e => e.toNodeId === nodeId && e.toPort === 'text_in');
-  const hasPaletteIn = edges.some(e => e.toNodeId === nodeId && e.toPort === 'palette_in');
+  const paletteInEdge = edges.find(e => e.toNodeId === nodeId && e.toPort === 'palette_in');
+  const hasPaletteIn = Boolean(paletteInEdge);
   const hasVideoIn = edges.some(e => e.toNodeId === nodeId && e.toPort === 'video_in');
 
+  // Resolve connected palette (ColorPalette or OpticalSensor) for live Studio preview
+  let connectedPalette: ResolvedPreviewPalette | null = null;
+  if (paletteInEdge && layer) {
+    const fromEff = layer.effects.find(e => e.id === paletteInEdge.fromNodeId);
+    if (fromEff?.type === 'OpticalSensor') {
+      const sigs = SignalDispatcher.getInstance().getLatestSignals(layer.id);
+      const r = sigs[`${fromEff.id}.r_out`] ?? 1.0;
+      const g = sigs[`${fromEff.id}.g_out`] ?? 1.0;
+      const b = sigs[`${fromEff.id}.b_out`] ?? 1.0;
+      connectedPalette = {
+        colors: [[r, g, b, 1.0]],
+        positions: [0],
+        count: 1,
+        interpolation: 0
+      };
+    } else if (fromEff?.type === 'ColorPalette') {
+      const palEff = fromEff as ColorPaletteEffect;
+      if (paletteInEdge.fromPort && paletteInEdge.fromPort.startsWith('col_')) {
+        const slotNum = paletteInEdge.fromPort.replace('col_', '').replace('_out', '');
+        const singleStop =
+          palEff.colors?.find(c => c.id === `c_${slotNum}`) ??
+          palEff.colors?.[parseInt(slotNum, 10) - 1];
+        if (singleStop && singleStop.active) {
+          connectedPalette = {
+            colors: [[singleStop.color[0], singleStop.color[1], singleStop.color[2], singleStop.color[3] ?? 1]],
+            positions: [0],
+            count: 1,
+            interpolation: 0
+          };
+        }
+      } else {
+        const activeStops = (palEff.colors || []).filter(c => c.active).slice(0, 8);
+        if (activeStops.length > 0) {
+          const interpMap: Record<string, number> = { linear: 0, step: 1, smoothstep: 2, smooth: 2 };
+          const positions = calculatePalettePositions(activeStops, 0);
+          connectedPalette = {
+            colors: activeStops.map(s => [s.color[0], s.color[1], s.color[2], s.color[3] ?? 1]),
+            positions: positions.slice(0, activeStops.length),
+            count: activeStops.length,
+            interpolation: interpMap[palEff.interpolation ?? 'linear'] ?? 0
+          };
+        }
+      }
+    }
+  }
+
   let externalText: string | null = null;
+  let extParseMarkdown = true;
   if (textInEdge && layer) {
     if (textInEdge.fromNodeId === 'source' && layer.source.type === 'TextCue') {
       const src = layer.source as TextCueSource;
@@ -69,6 +120,7 @@ export const TextMakerNodeUI: React.FC<TextMakerNodeUIProps> = ({
       externalText = (src.currentText && src.currentText.length > 0)
         ? src.currentText
         : (b?.cards?.[b?.activeCardIndex ?? 0]?.text ?? '');
+      extParseMarkdown = src.parseMarkdown !== false;
     } else {
       const fromEff = layer.effects.find(e => e.id === textInEdge.fromNodeId);
       if (fromEff?.type === 'TextCue') {
@@ -77,14 +129,18 @@ export const TextMakerNodeUI: React.FC<TextMakerNodeUIProps> = ({
         externalText = (src.currentText && src.currentText.length > 0)
           ? src.currentText
           : (b?.cards?.[b?.activeCardIndex ?? 0]?.text ?? '');
+        extParseMarkdown = src.parseMarkdown !== false;
       } else if (fromEff?.type === 'TextMaker') {
         externalText = (fromEff as TextMakerEffect).currentText ?? (fromEff as TextMakerEffect).localText ?? '';
+        extParseMarkdown = (fromEff as TextMakerEffect).parseMarkdown !== false;
       }
     }
   }
 
+  const effectiveParseMd = (effect.parseMarkdown !== false) && extParseMarkdown;
   const displayStr = externalText !== null ? externalText : (effect.localText || '');
-  const formattedPreview = effect.allCaps ? displayStr.toUpperCase() : displayStr;
+  const cleanPreview = stripRichText(displayStr, { enabled: effectiveParseMd });
+  const formattedPreview = effect.allCaps ? cleanPreview.toUpperCase() : cleanPreview;
 
   return (
     <div className="textmaker-node-ui nodrag">
@@ -305,6 +361,7 @@ export const TextMakerNodeUI: React.FC<TextMakerNodeUIProps> = ({
           effect={effect}
           externalText={externalText}
           hasPaletteIn={hasPaletteIn}
+          connectedPalette={connectedPalette}
           hasVideoIn={hasVideoIn}
           onUpdate={handleUpdate}
           onClose={() => setIsModalOpen(false)}

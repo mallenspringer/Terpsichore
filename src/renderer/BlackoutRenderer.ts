@@ -36,19 +36,25 @@ export interface BlackoutAtlasLayout {
   dirty: boolean;
 }
 
-export function getBlackoutFontCss(fontFamily: BlackoutFontFamily, fontSizePx: number): string {
+export function getBlackoutFontCss(
+  fontFamily: BlackoutFontFamily,
+  fontSizePx: number,
+  bold: boolean = false,
+  italic: boolean = false
+): string {
+  const slant = italic ? 'italic ' : '';
   switch (fontFamily) {
     case 'editorial_serif':
-      return `700 ${fontSizePx}px "Georgia", "Times New Roman", serif`;
+      return `${slant}${bold ? 900 : 700} ${fontSizePx}px "Georgia", "Times New Roman", serif`;
     case 'brutalist_sans':
-      return `900 ${fontSizePx}px "Arial Black", "Impact", "Segoe UI", sans-serif`;
+      return `${slant}900 ${fontSizePx}px "Arial Black", "Impact", "Segoe UI", sans-serif`;
     case 'zine_mono':
-      return `700 ${fontSizePx}px "Consolas", "Monaco", "Courier New", monospace`;
+      return `${slant}${bold ? 900 : 700} ${fontSizePx}px "Consolas", "Monaco", "Courier New", monospace`;
     case 'brush_script':
-      return `italic 700 ${fontSizePx}px "Brush Script MT", "Segoe Script", "Georgia", cursive`;
+      return `italic ${bold ? 900 : 700} ${fontSizePx}px "Brush Script MT", "Segoe Script", "Georgia", cursive`;
     case 'typewriter':
     default:
-      return `700 ${fontSizePx}px "Courier New", "Consolas", "Lucida Console", monospace`;
+      return `${slant}${bold ? 900 : 700} ${fontSizePx}px "Courier New", "Consolas", "Lucida Console", monospace`;
   }
 }
 
@@ -155,32 +161,40 @@ export class BlackoutRenderer {
     const maxPageH = safeH * 0.8;
 
     interface MeasuredLine {
-      words: Array<{ token: BlackoutWordToken; width: number; spaceBefore: number }>;
+      words: Array<{ token: BlackoutWordToken; width: number; spaceBefore: number; fontPx: number }>;
       totalW: number;
+      linePx: number;
       lineGapMultiplier: number;
     }
 
-    const computeWrappedLines = (fontPx: number): { lines: MeasuredLine[]; lineStepPx: number; spaceW: number } => {
-      ctx.font = getBlackoutFontCss(opts.fontFamily, fontPx);
-      const spaceW = Math.max(4, ctx.measureText(' ').width);
-      const lineStepPx = fontPx * opts.lineHeight;
+    const headingScaleFor = (lvl?: number) =>
+      lvl === 1 ? 1.35 : lvl === 2 ? 1.18 : lvl === 3 ? 1.08 : 1.0;
+
+    const computeWrappedLines = (fontPx: number): { lines: MeasuredLine[] } => {
       const lines: MeasuredLine[] = [];
-      let curWords: Array<{ token: BlackoutWordToken; width: number; spaceBefore: number }> = [];
+      let curWords: Array<{ token: BlackoutWordToken; width: number; spaceBefore: number; fontPx: number }> = [];
       let curW = 0;
+      let curMaxPx = fontPx;
 
       const flushLine = (paraBreakNext: boolean) => {
         if (curWords.length > 0) {
           lines.push({
             words: curWords,
             totalW: curW,
+            linePx: curMaxPx,
             lineGapMultiplier: paraBreakNext ? 1.55 : 1.0,
           });
           curWords = [];
           curW = 0;
+          curMaxPx = fontPx;
         }
       };
 
       for (const tok of tokens) {
+        const tokPx = Math.round(fontPx * headingScaleFor(tok.headingLevel));
+        const effBold = Boolean(tok.bold || (tok.headingLevel ?? 0) > 0);
+        ctx.font = getBlackoutFontCss(opts.fontFamily, tokPx, effBold, Boolean(tok.italic));
+        const spaceW = Math.max(4, ctx.measureText(' ').width);
         const w = Math.max(4, ctx.measureText(tok.text).width);
         if (tok.paragraphBreakBefore) {
           flushLine(true);
@@ -191,21 +205,26 @@ export class BlackoutRenderer {
         const space = curWords.length > 0 ? spaceW : 0;
         if (curWords.length > 0 && curW + space + w > maxLineW) {
           flushLine(false);
-          curWords.push({ token: tok, width: w, spaceBefore: 0 });
+          curWords.push({ token: tok, width: w, spaceBefore: 0, fontPx: tokPx });
           curW = w;
+          curMaxPx = tokPx;
         } else {
-          curWords.push({ token: tok, width: w, spaceBefore: space });
+          curWords.push({ token: tok, width: w, spaceBefore: space, fontPx: tokPx });
           curW += space + w;
+          if (tokPx > curMaxPx) curMaxPx = tokPx;
         }
       }
       flushLine(false);
-      return { lines, lineStepPx, spaceW };
+      return { lines };
     };
 
     // Fit cleanly vertically if prose is long
     let layout = computeWrappedLines(pxSize);
     const totalHeightFor = (l: typeof layout) =>
-      l.lines.reduce((acc, ln, i) => acc + l.lineStepPx * (i === l.lines.length - 1 ? 1.0 : ln.lineGapMultiplier), 0);
+      l.lines.reduce(
+        (acc, ln, i) => acc + ln.linePx * opts.lineHeight * (i === l.lines.length - 1 ? 1.0 : ln.lineGapMultiplier),
+        0
+      );
 
     while (pxSize > 13 && totalHeightFor(layout) > maxPageH) {
       pxSize = Math.max(13, Math.floor(pxSize * 0.88));
@@ -219,19 +238,14 @@ export class BlackoutRenderer {
         : Math.max(topMargin * 0.5, Math.min(topMargin, (safeH - totalBlockH) * 0.45));
 
     // Pack each word glyph onto the 2048x2048 white-mask atlas & record normalized placements
-    ctx.font = getBlackoutFontCss(opts.fontFamily, pxSize);
     ctx.fillStyle = '#ffffff';
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
 
-    const ascent = Math.ceil(pxSize * 0.92);
-    const descent = Math.ceil(pxSize * 0.34);
-    const boxH = ascent + descent;
     const pad = 6;
-
     let atlasX = pad;
     let atlasY = pad;
-    const rowStep = boxH + pad * 2;
+    let currentShelfH = 0;
     const placements: BlackoutWordPlacement[] = [];
 
     let curPageY = startY;
@@ -246,16 +260,24 @@ export class BlackoutRenderer {
         const item = line.words[wi];
         curPageX += item.spaceBefore;
 
+        const ascent = Math.ceil(item.fontPx * 0.92);
+        const descent = Math.ceil(item.fontPx * 0.34);
+        const boxH = ascent + descent;
         const cellW = Math.ceil(item.width) + pad * 2;
+
         if (atlasX + cellW > atlasSize - pad) {
           atlasX = pad;
-          atlasY += rowStep;
+          atlasY += Math.max(currentShelfH, boxH) + pad * 2;
+          currentShelfH = 0;
         }
         if (atlasY + boxH + pad > atlasSize) {
           break; // Atlas full guard
         }
+        if (boxH > currentShelfH) currentShelfH = boxH;
 
-        // Draw crisp white glyph into atlas cell
+        // Draw crisp white glyph into atlas cell with per-token bold/italic/heading font
+        const effBold = Boolean(item.token.bold || (item.token.headingLevel ?? 0) > 0);
+        ctx.font = getBlackoutFontCss(opts.fontFamily, item.fontPx, effBold, Boolean(item.token.italic));
         const drawX = atlasX + pad;
         const drawY = atlasY + ascent;
         ctx.fillText(item.token.text, drawX, drawY);
@@ -293,7 +315,7 @@ export class BlackoutRenderer {
         curPageX += item.width;
       }
 
-      curPageY += layout.lineStepPx * line.lineGapMultiplier;
+      curPageY += line.linePx * opts.lineHeight * line.lineGapMultiplier;
     }
 
     this.cache.set(key, {

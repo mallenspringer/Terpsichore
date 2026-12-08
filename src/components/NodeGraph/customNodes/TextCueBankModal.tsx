@@ -3,9 +3,11 @@ import { createPortal } from 'react-dom';
 import { TextCueSource, TextCueBankSlot, TextCueCard } from '../../../state/types';
 import {
   MAX_CARDS_PER_BANK,
-  parseTxtContentToStrings,
+  parseDocumentContentToStrings,
+  parseMarkdownToBanks,
   createTextCueCards
 } from '../../../utils/textCueUtils';
+import { parseRichText } from '../../../utils/richTextParser';
 import './TextCueBankModal.css';
 
 interface TextCueBankModalProps {
@@ -40,6 +42,8 @@ export function TextCueBankModal({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const txtFileInputRef = useRef<HTMLInputElement>(null);
+  const anthologyInputRef = useRef<HTMLInputElement>(null);
+  const mdEnabled = source.parseMarkdown !== false;
 
   useEffect(() => {
     if (isOpen) {
@@ -221,12 +225,24 @@ export function TextCueBankModal({
     onUpdate(buildBankUpdates(newBanks));
   };
 
-  // ── .txt File Import & Drag-and-Drop ──────────────────────────────────────
+  // ── .txt / .md File Import & Drag-and-Drop ────────────────────────────────
+  const isMarkdownFile = (file: File): boolean => {
+    const name = file.name.toLowerCase();
+    return name.endsWith('.md') || name.endsWith('.markdown') || file.type === 'text/markdown';
+  };
+
   const extractTxtFiles = (dt: DataTransfer | null): File[] => {
     if (!dt || !dt.files || dt.files.length === 0) return [];
-    return Array.from(dt.files).filter(
-      f => f.name.toLowerCase().endsWith('.txt') || f.type === 'text/plain'
-    );
+    return Array.from(dt.files).filter(f => {
+      const name = f.name.toLowerCase();
+      return (
+        name.endsWith('.txt') ||
+        name.endsWith('.md') ||
+        name.endsWith('.markdown') ||
+        f.type === 'text/plain' ||
+        f.type === 'text/markdown'
+      );
+    });
   };
 
   const populateCardFromTxtFile = async (bankIdx: number, cardIdx: number, file: File) => {
@@ -237,7 +253,7 @@ export function TextCueBankModal({
       setSelectedBankIdx(bankIdx);
       setSelectedCardIdx(cardIdx);
     } catch (err) {
-      console.warn('[TextCueBankModal] Failed to read .txt file for card:', err);
+      console.warn('[TextCueBankModal] Failed to read text/markdown file for card:', err);
     }
   };
 
@@ -250,7 +266,10 @@ export function TextCueBankModal({
       let cardStrings: string[] = [];
       if (files.length === 1) {
         const content = await readFileAsText(files[0]);
-        cardStrings = parseTxtContentToStrings(content, MAX_CARDS_PER_BANK);
+        cardStrings = parseDocumentContentToStrings(content, {
+          isMarkdown: isMarkdownFile(files[0]),
+          maxCards: MAX_CARDS_PER_BANK
+        });
       } else {
         const sortedFiles = [...files].sort((a, b) =>
           a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
@@ -276,7 +295,7 @@ export function TextCueBankModal({
       setSelectedCardIdx(targetBank.cards.length);
       onUpdate(buildBankUpdates(newBanks));
     } catch (err) {
-      console.warn('[TextCueBankModal] Failed to import .txt files to bank:', err);
+      console.warn('[TextCueBankModal] Failed to import text/markdown files to bank:', err);
     }
   };
 
@@ -286,6 +305,35 @@ export function TextCueBankModal({
     const files = Array.from(fileList);
     e.target.value = '';
     await populateBankFromTxtFiles(selectedBankIdx, files);
+  };
+
+  const handleAnthologyInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const content = await readFileAsText(file);
+      const parsedBanks = parseMarkdownToBanks(content, maxBanks, MAX_CARDS_PER_BANK);
+      if (parsedBanks.length === 0) return;
+
+      const newBanks = [...banks];
+      parsedBanks.forEach((pb, offset) => {
+        const targetIdx = selectedBankIdx + offset;
+        if (targetIdx >= maxBanks || !newBanks[targetIdx]) return;
+        const cards = createTextCueCards(pb.cards, 0, MAX_CARDS_PER_BANK);
+        newBanks[targetIdx] = {
+          ...newBanks[targetIdx],
+          name: pb.name || newBanks[targetIdx].name,
+          cards,
+          activeCardIndex: 0
+        };
+      });
+
+      setSelectedCardIdx(0);
+      onUpdate(buildBankUpdates(newBanks, { activeBankIndex: selectedBankIdx }));
+    } catch (err) {
+      console.warn('[TextCueBankModal] Failed to split markdown anthology to banks:', err);
+    }
   };
 
   // Dragging a card internally
@@ -511,7 +559,7 @@ export function TextCueBankModal({
                 ))}
               </select>
 
-              <div style={{ display: 'flex', gap: '6px' }}>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                 <button
                   className="text-cue-btn-action text-cue-btn-accent"
                   disabled={inspectedCards.length >= MAX_CARDS_PER_BANK}
@@ -523,17 +571,38 @@ export function TextCueBankModal({
                   className="text-cue-btn-action"
                   disabled={inspectedCards.length >= MAX_CARDS_PER_BANK}
                   onClick={() => txtFileInputRef.current?.click()}
-                  title="Import .txt file(s) into this bank"
+                  title="Import .txt or .md file(s) into this bank (--- splits cards)"
                 >
-                  📂 Import .txt
+                  📂 Import .txt / .md
+                </button>
+                <button
+                  className="text-cue-btn-action"
+                  onClick={() => anthologyInputRef.current?.click()}
+                  title="Import a single .md anthology and split each top-level # Heading into its own Bank starting at the selected bank"
+                >
+                  📚 # → Banks
+                </button>
+                <button
+                  className={`text-cue-btn-action ${mdEnabled ? 'text-cue-btn-accent' : ''}`}
+                  onClick={() => onUpdate({ parseMarkdown: !mdEnabled })}
+                  title="Toggle Performance Markdown parsing (# headings, **bold**, *italic*, <!-- comments -->)"
+                >
+                  MD: {mdEnabled ? 'ON' : 'OFF'}
                 </button>
                 <input
                   ref={txtFileInputRef}
                   type="file"
-                  accept=".txt,text/plain"
+                  accept=".txt,.md,.markdown,text/plain,text/markdown"
                   multiple
                   style={{ display: 'none' }}
                   onChange={handleFileInputChange}
+                />
+                <input
+                  ref={anthologyInputRef}
+                  type="file"
+                  accept=".md,.markdown,.txt,text/markdown,text/plain"
+                  style={{ display: 'none' }}
+                  onChange={handleAnthologyInputChange}
                 />
               </div>
             </div>
@@ -578,7 +647,7 @@ export function TextCueBankModal({
               <textarea
                 ref={textareaRef}
                 className="text-cue-textarea"
-                placeholder="Enter card text here, or drag a .txt file directly onto this editor to populate this card..."
+                placeholder="Enter card text (supports # Heading, **bold**, *italic*, <!-- note -->), or drag a .txt / .md file here..."
                 value={inspectedCard?.text ?? ''}
                 onChange={e => handleUpdateCardText(selectedBankIdx, clampedCardIdx, e.target.value)}
                 onKeyDown={e => e.stopPropagation()}
@@ -586,7 +655,7 @@ export function TextCueBankModal({
             </div>
 
             <div className="text-cue-drop-hint">
-              💡 <strong>Drag & Drop .txt files:</strong> Drop a <code>.txt</code> file onto any <strong>Card</strong> to replace its text, or drop onto a <strong>Bank</strong> to populate cards (single file splits by paragraphs/lines; multiple files create 1 card per file, up to {MAX_CARDS_PER_BANK} cards).
+              💡 <strong>Drag & Drop .txt / .md:</strong> Drop onto any <strong>Card</strong> to replace its text, or onto a <strong>Bank</strong> to populate cards (<code>---</code> splits cards explicitly while preserving stanzas; otherwise splits by paragraphs/lines). Supports <code># Title</code>, <code>**bold**</code>, <code>*italic*</code>, and <code>&lt;!-- notes --&gt;</code>.
             </div>
 
             {/* Cards List in Selected Bank */}
@@ -763,11 +832,35 @@ export function TextCueBankModal({
                                 onUpdate(buildBankUpdates(newBanks, { activeBankIndex: bIdx }));
                                 setTimeout(() => textareaRef.current?.focus(), 20);
                               }}
-                              title={`Card #${cIdx + 1}: ${card.text}\n(Click to edit, or drop a .txt file here to replace)`}
+                              title={`Card #${cIdx + 1}: ${card.text}\n(Click to edit, or drop a .txt / .md file here to replace)`}
                             >
-                              <span>
-                                <strong>{cIdx + 1}.</strong> {card.text || '(Empty)'}
-                              </span>
+                              {(() => {
+                                const parsed = parseRichText(card.text || '', { enabled: mdEnabled });
+                                const hLvl = parsed.lines[0]?.headingLevel ?? 0;
+                                const previewLabel = parsed.plainText.replace(/\n+/g, ' / ').trim() || '(Empty)';
+                                return (
+                                  <span>
+                                    <strong>{cIdx + 1}.</strong>{' '}
+                                    {hLvl > 0 && (
+                                      <span
+                                        style={{
+                                          fontSize: '9px',
+                                          fontWeight: 800,
+                                          background: '#f59e0b33',
+                                          color: '#fbbf24',
+                                          border: '1px solid #f59e0b66',
+                                          borderRadius: '3px',
+                                          padding: '0 3px',
+                                          marginRight: '4px'
+                                        }}
+                                      >
+                                        H{hLvl}
+                                      </span>
+                                    )}
+                                    {previewLabel}
+                                  </span>
+                                );
+                              })()}
                               <button
                                 className="text-cue-pill-remove"
                                 onClick={e => {

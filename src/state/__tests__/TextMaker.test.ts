@@ -8,6 +8,12 @@ import { TextMakerRenderer } from '../../renderer/TextMakerRenderer';
 import { calculatePalettePositions } from '../../renderer/Renderer';
 import { buildAutoEdges } from '../graphUtils';
 import { ALL_MODULES } from '../../components/ModuleCatalog/moduleRegistry';
+import {
+  durationToLogSlider,
+  logSliderToDuration,
+  MIN_TRANS_DURATION,
+  MAX_TRANS_DURATION
+} from '../../components/NodeGraph/customNodes/TextMakerModal';
 
 const mockAudioEngine = {
   getPeakVolume: () => 0,
@@ -222,5 +228,110 @@ describe('TextMaker (Analog Video Character Generator) Module', () => {
     // Legacy boolean fallback
     expect(getFxModeUniform({ ...tm, analogFxMode: undefined, analogFxMaster: false })).toBe(0.0);
     expect(getFxModeUniform({ ...tm, analogFxMode: undefined, analogFxMaster: true })).toBe(1.0);
+  });
+
+  it('initializes color cycle pattern/blend/spread and palette controls with valid defaults', () => {
+    const tm = createDefaultEffect('TextMaker', 'tm-cycle') as TextMakerEffect;
+    expect(tm.colorCyclePattern).toBe('uniform');
+    expect(tm.colorCycleBlend).toBe('smooth');
+    expect(tm.colorCycleSpread).toBeCloseTo(0.35, 3);
+    expect(tm.paletteOffset).toBe(0.0);
+    expect(tm.paletteReverse).toBe(false);
+    expect(tm.paletteInterpOverride).toBe('auto');
+  });
+
+  it('maps transition duration logarithmically across 0.05s..30.0s', () => {
+    expect(logSliderToDuration(0)).toBeCloseTo(MIN_TRANS_DURATION, 2);
+    expect(logSliderToDuration(1)).toBeCloseTo(MAX_TRANS_DURATION, 1);
+
+    // Midpoint (0.5) should be around geometric mean sqrt(0.05 * 30) ≈ 1.22s for fine low-end control
+    const mid = logSliderToDuration(0.5);
+    expect(mid).toBeGreaterThan(1.0);
+    expect(mid).toBeLessThan(1.5);
+
+    // Round-trip accuracy across range
+    for (const d of [0.05, 0.2, 0.6, 2.5, 12.0, 30.0]) {
+      const t = durationToLogSlider(d);
+      expect(logSliderToDuration(t)).toBeCloseTo(d, 1);
+    }
+  });
+
+  it('respects the 1D Noise modulator frequency parameter across white, pink, value, brownian, and perlin modes', () => {
+    const sd = SignalDispatcher.getInstance();
+    (sd as any).noiseStates.clear();
+
+    const makeNoiseLayer = (noiseType: string, frequency: number) => ({
+      id: `layer-noise-${noiseType}-${frequency}`,
+      name: 'Noise Test',
+      opacity: 1,
+      blendMode: 'normal' as const,
+      source: { type: 'None' } as any,
+      effects: [],
+      modulators: {
+        'n-1': {
+          id: 'n-1',
+          type: 'Noise',
+          noiseType,
+          frequency,
+          amplitude: 1.0,
+          offset: 0.0,
+          bipolar: true,
+          octaves: 4,
+          persistence: 0.5,
+          frozen: false
+        } as any
+      },
+      graph: { edges: [] },
+      signalValues: {}
+    });
+
+    // White noise at 1 Hz: stepping 10 frames at dt=0.05s (0.5s total) should hold constant after initial sample
+    const slowLayer = makeNoiseLayer('white', 1.0);
+    sd.compileLayer(slowLayer);
+    const slowFns = (sd as any).pipelines[slowLayer.id] || [];
+    const slowSigs: Record<string, number> = {};
+    slowFns.forEach((fn: any) => fn({ layer: slowLayer, signalValues: slowSigs, audioEngine: mockAudioEngine }, 0.05));
+    const initialVal = slowSigs['n-1.modulation_out'];
+
+    let slowChanges = 0;
+    let lastVal = initialVal;
+    for (let i = 0; i < 10; i++) {
+      slowFns.forEach((fn: any) => fn({ layer: slowLayer, signalValues: slowSigs, audioEngine: mockAudioEngine }, 0.05));
+      if (slowSigs['n-1.modulation_out'] !== lastVal) {
+        slowChanges++;
+        lastVal = slowSigs['n-1.modulation_out'];
+      }
+    }
+    expect(slowChanges).toBe(0); // Held for 0.5s (< 1.0s period at 1 Hz)
+
+    // White noise at 20 Hz over same 0.5s (10 steps of 0.05s = 1 step every tick): should update every tick
+    const fastLayer = makeNoiseLayer('white', 20.0);
+    sd.compileLayer(fastLayer);
+    const fastFns = (sd as any).pipelines[fastLayer.id] || [];
+    const fastSigs: Record<string, number> = {};
+    fastFns.forEach((fn: any) => fn({ layer: fastLayer, signalValues: fastSigs, audioEngine: mockAudioEngine }, 0.05));
+    let fastChanges = 0;
+    lastVal = fastSigs['n-1.modulation_out'];
+    for (let i = 0; i < 10; i++) {
+      fastFns.forEach((fn: any) => fn({ layer: fastLayer, signalValues: fastSigs, audioEngine: mockAudioEngine }, 0.05));
+      if (fastSigs['n-1.modulation_out'] !== lastVal) {
+        fastChanges++;
+        lastVal = fastSigs['n-1.modulation_out'];
+      }
+    }
+    expect(fastChanges).toBeGreaterThanOrEqual(8);
+
+    // Value & Perlin produce valid bounded signals in [-1, 1]
+    for (const nt of ['value', 'pink', 'brownian', 'perlin']) {
+      const l = makeNoiseLayer(nt, 5.0);
+      sd.compileLayer(l);
+      const fns = (sd as any).pipelines[l.id] || [];
+      const sigs: Record<string, number> = {};
+      for (let i = 0; i < 15; i++) {
+        fns.forEach((fn: any) => fn({ layer: l, signalValues: sigs, audioEngine: mockAudioEngine }, 0.05));
+        expect(sigs['n-1.modulation_out']).toBeGreaterThanOrEqual(-1.001);
+        expect(sigs['n-1.modulation_out']).toBeLessThanOrEqual(1.001);
+      }
+    }
   });
 });

@@ -34,7 +34,23 @@ export class SignalDispatcher {
   private lastTime = performance.now();
   private frameCount = 0;
   private lfoPhases: Record<string, number> = {};
-  private noiseStates = new Map<string, { value: number; b0: number; b1: number; b2: number; b3: number; b4: number; b5: number; b6: number; brown: number; seed: number; t: number; lastManualTime: number }>();
+  private noiseStates = new Map<string, {
+    value: number;
+    prevVal: number;
+    nextVal: number;
+    phase: number;
+    b0: number;
+    b1: number;
+    b2: number;
+    b3: number;
+    b4: number;
+    b5: number;
+    b6: number;
+    brown: number;
+    seed: number;
+    t: number;
+    lastManualTime: number;
+  }>();
   private shStates: Map<string, number> = new Map();
   private shLiveStates = new Map<string, boolean>();
   private lastTriggerVals = new Map<string, number>();
@@ -434,7 +450,17 @@ export class SignalDispatcher {
               const stateKey = `${ctx.layer.id}.${nodeId}`;
               let nState = this.noiseStates.get(stateKey);
               if (!nState) {
-                nState = { value: 0, b0: 0, b1: 0, b2: 0, b3: 0, b4: 0, b5: 0, b6: 0, brown: 0, seed: Math.random(), t: 0, lastManualTime: 0 };
+                nState = {
+                  value: 0,
+                  prevVal: 0,
+                  nextVal: 0,
+                  phase: 1.0, // Trigger immediate initial sample
+                  b0: 0, b1: 0, b2: 0, b3: 0, b4: 0, b5: 0, b6: 0,
+                  brown: 0,
+                  seed: Math.random() * 1000,
+                  t: 0,
+                  lastManualTime: 0
+                };
                 this.noiseStates.set(stateKey, nState);
               }
 
@@ -447,36 +473,103 @@ export class SignalDispatcher {
               const isManualRising = manualTime > nState.lastManualTime;
               nState.lastManualTime = manualTime;
 
-              const freq = (noise.frequency ?? 1.0) + (ctx.signalValues[`${nodeId}.frequency_cv`] ?? 0);
-              const shouldUpdate = !noise.frozen || isRising || isManualRising;
+              const rawFreq = (noise.frequency ?? 1.0) + (ctx.signalValues[`${nodeId}.frequency_cv`] ?? 0);
+              const safeFreq = Math.max(0.05, rawFreq);
+              const forceStep = isRising || isManualRising;
+              const shouldUpdate = !noise.frozen || forceStep;
+
+              const hash1d = (n: number) => {
+                const s = Math.sin(n * 127.1 + nState!.seed * 311.7) * 43758.5453123;
+                return (s - Math.floor(s)) * 2 - 1;
+              };
 
               if (shouldUpdate) {
+                if (!noise.frozen) {
+                  nState.phase += dt * safeFreq;
+                }
+                const stepped = forceStep || nState.phase >= 1.0;
+                if (stepped) {
+                  nState.phase = forceStep ? 0.0 : (nState.phase % 1.0);
+                }
+
                 switch (noise.noiseType) {
                   case 'white':
-                    nState.value = Math.random() * 2 - 1;
+                    if (stepped) {
+                      nState.value = Math.random() * 2 - 1;
+                    }
                     break;
-                  case 'brownian':
-                    nState.brown += (Math.random() * 2 - 1) * freq * dt * 5.0;
-                    nState.brown = Math.max(-1, Math.min(1, nState.brown));
-                    nState.value = nState.brown;
+
+                  case 'value': {
+                    if (stepped) {
+                      nState.prevVal = nState.nextVal;
+                      nState.nextVal = Math.random() * 2 - 1;
+                    }
+                    if (noise.frozen) {
+                      nState.value = nState.nextVal;
+                    } else {
+                      const u = nState.phase * nState.phase * (3 - 2 * nState.phase);
+                      nState.value = nState.prevVal + (nState.nextVal - nState.prevVal) * u;
+                    }
                     break;
-                  case 'perlin':
-                    nState.t += dt * freq;
-                    nState.value = Math.sin(nState.t) * Math.sin(nState.t * 1.5) * Math.sin(nState.t * 2.1);
+                  }
+
+                  case 'brownian': {
+                    if (stepped) {
+                      nState.prevVal = nState.nextVal;
+                      nState.brown += (Math.random() * 2 - 1) * 0.35;
+                      nState.brown = Math.max(-1, Math.min(1, nState.brown));
+                      nState.nextVal = nState.brown;
+                    }
+                    nState.value = noise.frozen
+                      ? nState.nextVal
+                      : nState.prevVal + (nState.nextVal - nState.prevVal) * nState.phase;
                     break;
+                  }
+
+                  case 'perlin': {
+                    nState.t += forceStep && noise.frozen ? 0.5 : dt * safeFreq;
+                    const octaves = Math.max(1, Math.min(8, Math.round(noise.octaves ?? 4)));
+                    const persistence = Math.max(0.05, Math.min(1.0, noise.persistence ?? 0.5));
+                    let sum = 0;
+                    let amp = 1.0;
+                    let norm = 0;
+                    let f = 1.0;
+                    for (let o = 0; o < octaves; o++) {
+                      const x = nState.t * f;
+                      const i0 = Math.floor(x);
+                      const frac = x - i0;
+                      const u = frac * frac * (3 - 2 * frac);
+                      const v0 = hash1d(i0 + o * 57);
+                      const v1 = hash1d(i0 + 1 + o * 57);
+                      sum += (v0 + (v1 - v0) * u) * amp;
+                      norm += amp;
+                      amp *= persistence;
+                      f *= 2.0;
+                    }
+                    nState.value = norm > 0 ? Math.max(-1, Math.min(1, sum / norm)) : 0;
+                    break;
+                  }
+
                   case 'pink':
-                  default:
-                    const white = Math.random() * 2 - 1;
-                    nState.b0 = 0.99886 * nState.b0 + white * 0.0555179;
-                    nState.b1 = 0.99332 * nState.b1 + white * 0.0750759;
-                    nState.b2 = 0.96900 * nState.b2 + white * 0.1538520;
-                    nState.b3 = 0.86650 * nState.b3 + white * 0.3104856;
-                    nState.b4 = 0.55000 * nState.b4 + white * 0.5329522;
-                    nState.b5 = -0.7616 * nState.b5 - white * 0.0168980;
-                    const pink = nState.b0 + nState.b1 + nState.b2 + nState.b3 + nState.b4 + nState.b5 + nState.b6 + white * 0.5362;
-                    nState.b6 = white * 0.115926;
-                    nState.value = pink * 0.11;
+                  default: {
+                    if (stepped) {
+                      nState.prevVal = nState.nextVal;
+                      const white = Math.random() * 2 - 1;
+                      nState.b0 = 0.99886 * nState.b0 + white * 0.0555179;
+                      nState.b1 = 0.99332 * nState.b1 + white * 0.0750759;
+                      nState.b2 = 0.96900 * nState.b2 + white * 0.1538520;
+                      nState.b3 = 0.86650 * nState.b3 + white * 0.3104856;
+                      nState.b4 = 0.55000 * nState.b4 + white * 0.5329522;
+                      nState.b5 = -0.7616 * nState.b5 - white * 0.0168980;
+                      const pink = nState.b0 + nState.b1 + nState.b2 + nState.b3 + nState.b4 + nState.b5 + nState.b6 + white * 0.5362;
+                      nState.b6 = white * 0.115926;
+                      nState.nextVal = Math.max(-1, Math.min(1, pink * 0.14));
+                    }
+                    nState.value = noise.frozen
+                      ? nState.nextVal
+                      : nState.prevVal + (nState.nextVal - nState.prevVal) * nState.phase;
                     break;
+                  }
                 }
               }
 
@@ -1512,8 +1605,14 @@ export class SignalDispatcher {
               const signals = SensorEngine.getInstance().getSensorSignals(sensorId);
               if (!signals) {
                 ctx.signalValues[`${nodeId}.motion_out`] = 0.0;
+                ctx.signalValues[`${nodeId}.prox_out`] = 0.0;
+                ctx.signalValues[`${nodeId}.vel_out`] = 0.0;
                 ctx.signalValues[`${nodeId}.gate_out`] = 0.0;
                 ctx.signalValues[`${nodeId}.trig_out`] = 0.0;
+                ctx.signalValues[`${nodeId}.t1_trig`] = 0.0;
+                ctx.signalValues[`${nodeId}.t2_trig`] = 0.0;
+                ctx.signalValues[`${nodeId}.t3_trig`] = 0.0;
+                ctx.signalValues[`${nodeId}.t4_trig`] = 0.0;
                 ctx.signalValues[`${nodeId}.hue_cv`] = 0.0;
                 ctx.signalValues[`${nodeId}.sat_cv`] = 0.0;
                 ctx.signalValues[`${nodeId}.luma_cv`] = 0.0;
@@ -1524,14 +1623,27 @@ export class SignalDispatcher {
                 return;
               }
 
+              const sensorCfg = useEngineStore.getState().sensorSystem?.sensors?.find(s => s.id === sensorId);
+              const isProximity = sensorCfg?.type === 'proximity';
+
               const motion = Math.min(1.0, signals.motion * gain);
-              const gate = ef.threshold !== undefined
+              const prox = Math.min(1.0, (signals.proximity ?? 0.0) * gain);
+              const vel = Math.max(-1.0, Math.min(1.0, (signals.velocity ?? 0.0) * gain));
+              const gate = isProximity
+                ? signals.gate
+                : ef.threshold !== undefined
                 ? (motion >= customThreshold ? 1.0 : 0.0)
                 : signals.gate;
 
               ctx.signalValues[`${nodeId}.motion_out`] = motion;
+              ctx.signalValues[`${nodeId}.prox_out`] = prox;
+              ctx.signalValues[`${nodeId}.vel_out`] = vel;
               ctx.signalValues[`${nodeId}.gate_out`] = gate;
               ctx.signalValues[`${nodeId}.trig_out`] = signals.trig;
+              ctx.signalValues[`${nodeId}.t1_trig`] = signals.thresholdTrigs?.[0] ?? 0.0;
+              ctx.signalValues[`${nodeId}.t2_trig`] = signals.thresholdTrigs?.[1] ?? 0.0;
+              ctx.signalValues[`${nodeId}.t3_trig`] = signals.thresholdTrigs?.[2] ?? 0.0;
+              ctx.signalValues[`${nodeId}.t4_trig`] = signals.thresholdTrigs?.[3] ?? 0.0;
               ctx.signalValues[`${nodeId}.hue_cv`] = signals.hue;
               ctx.signalValues[`${nodeId}.sat_cv`] = signals.sat;
               ctx.signalValues[`${nodeId}.luma_cv`] = signals.luma;

@@ -174,6 +174,7 @@ export interface TextCueSource {
   // Universal Card Playback Settings (applied across all banks)
   cardPlaybackOrder?: 'in_order' | 'shuffle'; // default 'in_order'
   cardLoopMode?: 'loop' | 'stop' | 'bank';     // default 'loop'
+  parseMarkdown?: boolean;                     // parse Performance Markdown (#, **, *, <!-- -->) (default true)
 
   // Trigger & Modulation Controls
   triggerThreshold: number;        // 0.0 to 1.0 (default 0.5)
@@ -1004,6 +1005,9 @@ export type TextMakerFontFamily = 'broadcast_sans' | 'slab_serif' | 'vcr_osd' | 
 export type TextMakerStretchMode = '1x' | '2x_wide' | '2x_tall';
 export type TextMakerColorFillMode = 'solid' | 'gradient' | 'color_cycle' | 'line_step';
 export type TextMakerGradientDir = 'line_vertical' | 'block_vertical' | 'horizontal';
+export type TextMakerCyclePattern = 'uniform' | 'vertical_up' | 'vertical_down' | 'horizontal_lr' | 'horizontal_rl' | 'per_line' | 'diagonal';
+export type TextMakerCycleBlend = 'smooth' | 'step' | 'ping_pong';
+export type TextMakerPaletteInterp = 'auto' | 'linear' | 'smooth' | 'step';
 export type TextMakerBackdropMode = 'none' | 'tight_box' | 'full_banner' | 'line_strips';
 export type TextMakerBgMode = 'transparent' | 'solid' | 'gradient' | 'color_bars';
 export type TextMakerLayoutMode = 'page' | 'lower_third' | 'roll' | 'crawl';
@@ -1015,6 +1019,7 @@ export interface TextMakerEffect {
   // Text content & source
   localText: string;
   allCaps: boolean;
+  parseMarkdown?: boolean;    // parse Performance Markdown (#, **, *, <!-- -->) (default true)
   // Typography & stretch
   fontFamily: TextMakerFontFamily;
   fontSize: number;           // 16..120, default 52
@@ -1032,6 +1037,12 @@ export interface TextMakerEffect {
   colorFillMode: TextMakerColorFillMode;
   gradientDirection: TextMakerGradientDir;
   colorCycleSpeed: number;    // 0.0..5.0 Hz, default 0.5
+  colorCyclePattern?: TextMakerCyclePattern;   // default 'uniform' (legacy fallback 'vertical_up')
+  colorCycleBlend?: TextMakerCycleBlend;       // 'smooth' | 'step' | 'ping_pong'
+  colorCycleSpread?: number;                   // 0.0..2.0, default 0.35
+  paletteOffset?: number;                      // 0.0..1.0 phase offset, default 0.0
+  paletteReverse?: boolean;                    // reverse palette/gradient order
+  paletteInterpOverride?: TextMakerPaletteInterp; // 'auto' | 'linear' | 'smooth' | 'step'
   // Character Edge Effects (GPU-accelerated & CV-modulated)
   outlineEnabled: boolean;
   outlineWidth: number;       // 0.0..1.0, default 0.25
@@ -1063,7 +1074,7 @@ export interface TextMakerEffect {
   posY: number;               // -1.0..1.0, default 0.0
   scrollSpeed: number;        // -2.0..2.0, default 0.4
   transitionMode: TextMakerTransitionMode;
-  transitionDuration: number; // 0.1..5.0 sec, default 0.6
+  transitionDuration: number; // 0.05..30.0 sec, default 0.6
   typewriterCursor: 'block' | 'underscore' | 'none';
   manualTriggerTime?: number;
   keyMapping?: string;
@@ -1212,9 +1223,18 @@ export interface OutlineEffect {
 }
 
 // --- SENSOR SYSTEM ---
-export type SensorShapeType = 'line' | 'rect' | 'circle';
-export type SensorAlgorithm = 'motion' | 'chrominance';
+export type SensorShapeType = 'line' | 'rect' | 'circle' | 'proximity';
+export type SensorAlgorithm = 'motion' | 'chrominance' | 'proximity';
 export type LineCrossingDirection = 'both' | 'a_to_b' | 'b_to_a';
+export type ProximityTrackMode = 'closest' | 'average';
+export type ProximityCrossDirection = 'both' | 'approaching' | 'receding';
+
+export interface ProximityThresholdLine {
+  id: string;
+  name: string;
+  y: number; // normalized image Y (0..1)
+  direction: ProximityCrossDirection;
+}
 
 export interface SensorZoneConfig {
   id: string;
@@ -1236,6 +1256,16 @@ export interface SensorZoneConfig {
   cx?: number;
   cy?: number;
   radius?: number;
+
+  // Proximity corridor calibration & thresholds (uses x, y, width, height as corridor ROI)
+  farY?: number;  // normalized Y (0..1) of 0% IRL proximity (farthest line)
+  midY?: number;  // normalized Y (0..1) of 50% IRL proximity (perspective calibration midpoint)
+  nearY?: number; // normalized Y (0..1) of 100% IRL proximity (closest line)
+  proximityTrackMode?: ProximityTrackMode; // 'closest' | 'average' (default: 'closest')
+  holdLastValue?: boolean; // hold last proximity CV when empty (default: false)
+  velocityFloor?: number;   // minimum |speed| (corridor/sec) deadzone before vel_out responds (default: 0.05)
+  velocityCeiling?: number; // |speed| (corridor/sec) mapped to full-scale ±1.0 vel_out (default: 1.0)
+  proximityThresholds?: ProximityThresholdLine[]; // up to 4 trigger lines (T1..T4)
 
   // Algorithm configuration
   sensitivity: number; // 0..1
@@ -1424,6 +1454,7 @@ export interface LayerGraph {
   edges: GraphEdge[];
   manualOutputTarget?: string; // nodeId if user manually moved output edge
   disconnectedPorts?: string[]; // "nodeId.portId" for auto-edges that were manually removed
+  autoRouteEnabled?: boolean; // when false, disables automatic edge synthesis (pure manual patching)
 }
 
 // --- LAYERS ---
@@ -1434,6 +1465,14 @@ export interface PortSettings {
   latch?: boolean;   // if true/false for triggers: toggle/latch mode vs momentary mode
 }
 
+export type LayerBlendMode = 'normal' | 'add' | 'screen' | 'multiply' | 'overlay' | 'difference';
+
+export interface MasterBusState {
+  mode: 'auto-stack' | 'custom-graph';
+  masterOpacity: number;
+  blackout: boolean;
+}
+
 export interface LayerState {
   id: string;
   name: string;
@@ -1441,8 +1480,11 @@ export interface LayerState {
   effects: AnyEffect[];
   modulators: Record<string, AnySource>;
   opacity: number;
-  blendMode: 'add' | 'screen' | 'multiply' | 'normal';
+  blendMode: LayerBlendMode;
   muted?: boolean;
+  solo?: boolean;
+  opaque?: boolean;
+  keepAlive?: boolean;
   audioMuted?: boolean;
   graph?: LayerGraph;
   signalValues?: Record<string, number>; // Live values for nodes in this layer

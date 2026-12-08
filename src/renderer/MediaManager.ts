@@ -124,10 +124,7 @@ export class MediaManager {
     }
     const aud = this.audioElements[key];
     if (aud) {
-      aud.pause();
-      aud.srcObject = null;
-      aud.src = '';
-      aud.remove();
+      this.disposeMediaElement(aud);
       delete this.audioElements[key];
     }
     AudioEngine.getInstance().unregisterMediaElement(key);
@@ -199,7 +196,7 @@ export class MediaManager {
       el.currentTime >= el.duration - 0.05
     ) {
       el.currentTime = loopStart;
-      el.play().catch(() => {});
+      el.play().catch(() => { });
     }
 
     if (
@@ -209,7 +206,7 @@ export class MediaManager {
       el.currentTime < (el.duration || Infinity) - 0.05 &&
       !useEngineStore.getState().isGlobalPaused
     ) {
-      el.play().catch(() => {});
+      el.play().catch(() => { });
     }
 
     if (src.playState === 'pause' && !el.paused) el.pause();
@@ -250,21 +247,60 @@ export class MediaManager {
     }
   }
 
+  private disposeMediaElement(el: HTMLMediaElement) {
+    el.onerror = null;
+    el.onloadedmetadata = null;
+    el.pause?.();
+    if (el.srcObject) {
+      (el.srcObject as MediaStream).getTracks().forEach(t => t.stop());
+      el.srcObject = null;
+    }
+    el.removeAttribute?.('src');
+    try {
+      el.load?.();
+    } catch {
+      // jsdom / detached environments may not implement load()
+    }
+    el.remove?.();
+  }
+
+  private disposeImageForKey(key: string) {
+    const bmp = this.imageBitmaps[key];
+    if (bmp) {
+      try {
+        bmp.close?.();
+      } catch {
+        // ignore already closed bitmaps
+      }
+      delete this.imageBitmaps[key];
+    }
+    if (this.imageElements[key]) {
+      this.imageElements[key].onload = null;
+      this.imageElements[key].onerror = null;
+      delete this.imageElements[key];
+    }
+  }
+
   public manageMediaSource(key: string, source: any): HTMLVideoElement | ImageBitmap | null {
-    // 1. Cross-type Cleanup (Video -> Audio or vice versa)
-    if (source.type === 'AudioInput' || source.type === 'AudioFile' || source.type === 'SystemAudio') {
-      const vid = this.videoElements[key];
-      if (vid && !vid.paused) {
-        vid.pause();
-        vid.src = '';
-        vid.srcObject = null;
+    const isVideoType = source.type === 'VideoURL' || source.type === 'VideoFile' || source.type === 'WebcamCapture';
+    const isAudioFileType = source.type === 'AudioFile';
+    const isImageType = source.type === 'ImageLoader' || source.type === 'ImageFile';
+
+    // 1. Cross-type Cleanup (disposing stale media elements when source type switches)
+    if (!isVideoType && this.videoElements[key]) {
+      this.disposeMediaElement(this.videoElements[key]);
+      delete this.videoElements[key];
+      AudioEngine.getInstance().unregisterMediaElement(key);
+    }
+    if (!isAudioFileType && this.audioElements[key]) {
+      this.disposeMediaElement(this.audioElements[key]);
+      delete this.audioElements[key];
+      if (!isVideoType) {
+        AudioEngine.getInstance().unregisterMediaElement(key);
       }
-    } else if (source.type === 'VideoURL' || source.type === 'VideoFile' || source.type === 'WebcamCapture') {
-      const aud = this.audioElements[key];
-      if (aud && !aud.paused) {
-        aud.pause();
-        aud.src = '';
-      }
+    }
+    if (!isImageType && (this.imageElements[key] || this.imageBitmaps[key])) {
+      this.disposeImageForKey(key);
     }
 
     if (source.type !== 'AudioInput' && source.type !== 'SystemAudio') {
@@ -272,19 +308,11 @@ export class MediaManager {
         this.stopStream(key);
       }
     }
-
-    if (source.type === 'AudioInput') {
-      const aud = this.audioElements[key];
-      if (aud) {
-        aud.pause();
-        aud.srcObject = null;
-        aud.src = '';
-        aud.remove();
-        delete this.audioElements[key];
-      }
+    if (source.type !== 'WebcamCapture' && source.type !== 'AudioInput') {
+      delete this.activeDeviceIds[key];
     }
 
-    if (source.type === 'VideoURL' || source.type === 'VideoFile' || source.type === 'WebcamCapture') {
+    if (isVideoType) {
       let vid = this.videoElements[key] as any;
       if (!vid) {
         vid = document.createElement('video');
@@ -296,9 +324,11 @@ export class MediaManager {
         vid.style.width = '1px';
         vid.style.height = '1px';
         document.body.appendChild(vid);
-        vid.onerror = () =>
+        vid.onerror = () => {
+          if (!vid.getAttribute('src') && !vid.srcObject) return;
           console.error(`Video Error on Node ${key}:`, vid.error?.message, 'Code:', vid.error?.code);
-        vid.onloadedmetadata = () => {};
+        };
+        vid.onloadedmetadata = () => { };
         this.videoElements[key] = vid;
 
         // Register with AudioEngine for signal dispatching immediately
@@ -343,9 +373,9 @@ export class MediaManager {
           navigator.mediaDevices
             .getUserMedia(constraints)
             .then(stream => {
-              if (this.activeDeviceIds[key] === src.deviceId) {
+              if (this.activeDeviceIds[key] === src.deviceId && this.videoElements[key] === vid) {
                 vid.srcObject = stream;
-                vid.play().catch(() => {});
+                vid.play().catch(() => { });
               } else {
                 stream.getTracks().forEach(t => t.stop());
               }
@@ -355,19 +385,34 @@ export class MediaManager {
         this.syncMediaPlayback(vid, src, (source as any)._layerAudioMuted, key);
       }
       return vid as HTMLVideoElement;
-    } else if (source.type === 'ImageLoader' || source.type === 'ImageFile') {
+    } else if (isImageType) {
       const srcUrl =
         source.type === 'ImageLoader'
           ? (source as ImageLoaderSource).imageUrl
           : (source as ImageFileSource).fileUrl;
 
-      if (srcUrl && (!this.imageElements[key] || this.imageElements[key].src !== srcUrl)) {
+      if (!srcUrl) {
+        if (this.imageElements[key] || this.imageBitmaps[key]) {
+          this.disposeImageForKey(key);
+        }
+        return null;
+      }
+
+      if (!this.imageElements[key] || this.imageElements[key].src !== srcUrl) {
+        this.disposeImageForKey(key);
         const img = new Image();
         if (source.type === 'ImageLoader') img.crossOrigin = 'anonymous';
         img.src = srcUrl;
         this.imageElements[key] = img;
         img.onload = () => {
-          createImageBitmap(img).then(bmp => (this.imageBitmaps[key] = bmp));
+          createImageBitmap(img).then(bmp => {
+            if (this.imageElements[key] === img) {
+              this.imageBitmaps[key]?.close?.();
+              this.imageBitmaps[key] = bmp;
+            } else {
+              bmp.close?.();
+            }
+          });
         };
       }
       return this.imageBitmaps[key] || null;
@@ -451,7 +496,7 @@ export class MediaManager {
                 this.stopStream(key);
               };
             }
-            await AudioEngine.getInstance().resume()?.catch(() => {});
+            await AudioEngine.getInstance().resume()?.catch(() => { });
             await AudioEngine.getInstance().registerStream(key, s);
             if (typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('terp_device_permission_granted'));
@@ -511,35 +556,21 @@ export class MediaManager {
   public cleanupInactive(activeNodeIds: Set<string>, layers: Record<string, LayerState>) {
     Object.keys(this.videoElements).forEach(id => {
       if (!activeNodeIds.has(id)) {
-        const v = this.videoElements[id];
-        v.pause();
-        if (v.srcObject) {
-          (v.srcObject as MediaStream).getTracks().forEach(t => t.stop());
-          v.srcObject = null;
-        }
-        v.src = '';
-        v.removeAttribute('src');
-        v.load();
-        v.remove();
+        this.disposeMediaElement(this.videoElements[id]);
         AudioEngine.getInstance().unregisterMediaElement(id);
         delete this.videoElements[id];
         delete this.activeStreams[id];
+        delete this.activeDeviceIds[id];
       }
     });
 
     Object.keys(this.audioElements).forEach(id => {
       if (!activeNodeIds.has(id)) {
-        const a = this.audioElements[id];
-        a.pause();
-        if (a.srcObject) {
-          (a.srcObject as MediaStream).getTracks().forEach(t => t.stop());
-          a.srcObject = null;
-        }
-        a.src = '';
-        a.remove();
+        this.disposeMediaElement(this.audioElements[id]);
         AudioEngine.getInstance().unregisterMediaElement(id);
         delete this.audioElements[id];
         delete this.activeStreams[id];
+        delete this.activeDeviceIds[id];
       }
     });
 
@@ -549,68 +580,75 @@ export class MediaManager {
       }
     });
 
+    Object.keys(this.imageElements).forEach(id => {
+      if (!activeNodeIds.has(id)) {
+        this.disposeImageForKey(id);
+      }
+    });
+
+    Object.keys(this.imageBitmaps).forEach(id => {
+      if (!activeNodeIds.has(id)) {
+        this.disposeImageForKey(id);
+      }
+    });
+
+    Object.keys(this.activeDeviceIds).forEach(id => {
+      if (!activeNodeIds.has(id)) {
+        delete this.activeDeviceIds[id];
+        this.requestingStreams.delete(id);
+        this.deniedStreams.delete(id);
+      }
+    });
+
     Object.values(layers).forEach(layer => {
-      const isMedia = [
-        'VideoURL',
-        'VideoFile',
-        'WebcamCapture',
-        'AudioInput',
-        'AudioFile',
-        'SystemAudio',
-        'ImageFile',
-        'ImageLoader',
-      ].includes(layer.source.type);
-      if (!isMedia) {
-        const vid = this.videoElements[layer.id];
-        if (vid) {
-          vid.pause();
-          vid.src = '';
-          vid.removeAttribute('src');
-          vid.load();
-          vid.remove();
-          delete this.videoElements[layer.id];
-          AudioEngine.getInstance().setModuleMute(layer.id, true);
-        }
-        const aud = this.audioElements[layer.id];
-        if (aud) {
-          aud.pause();
-          aud.src = '';
-          aud.removeAttribute('src');
-          aud.load();
-          aud.remove();
-          delete this.audioElements[layer.id];
-          AudioEngine.getInstance().setModuleMute(layer.id, true);
-        }
+      const srcType = layer.source.type;
+      const isVideoSrc = srcType === 'VideoURL' || srcType === 'VideoFile' || srcType === 'WebcamCapture';
+      const isAudioFileSrc = srcType === 'AudioFile';
+      const isImageSrc = srcType === 'ImageFile' || srcType === 'ImageLoader';
+      const isStreamSrc = srcType === 'AudioInput' || srcType === 'SystemAudio';
+
+      if (!isVideoSrc && this.videoElements[layer.id]) {
+        this.disposeMediaElement(this.videoElements[layer.id]);
+        delete this.videoElements[layer.id];
+        AudioEngine.getInstance().unregisterMediaElement(layer.id);
+        AudioEngine.getInstance().setModuleMute(layer.id, true);
+      }
+      if (!isAudioFileSrc && this.audioElements[layer.id]) {
+        this.disposeMediaElement(this.audioElements[layer.id]);
+        delete this.audioElements[layer.id];
+        if (!isVideoSrc) AudioEngine.getInstance().unregisterMediaElement(layer.id);
+        AudioEngine.getInstance().setModuleMute(layer.id, true);
+      }
+      if (!isImageSrc && (this.imageElements[layer.id] || this.imageBitmaps[layer.id])) {
+        this.disposeImageForKey(layer.id);
+      }
+      if (!isStreamSrc && this.activeStreams[layer.id]) {
+        this.stopStream(layer.id);
+      }
+      if (srcType !== 'WebcamCapture' && srcType !== 'AudioInput' && layer.id in this.activeDeviceIds) {
+        delete this.activeDeviceIds[layer.id];
+        this.requestingStreams.delete(layer.id);
+        this.deniedStreams.delete(layer.id);
       }
     });
   }
 
   public dispose() {
-    Object.values(this.videoElements).forEach(v => {
-      v.pause();
-      v.src = '';
-      if (v.srcObject) {
-        (v.srcObject as MediaStream).getTracks().forEach(t => t.stop());
-        v.srcObject = null;
-      }
-    });
-    Object.values(this.audioElements).forEach(a => {
-      a.pause();
-      a.src = '';
-      if (a.srcObject) {
-        (a.srcObject as MediaStream).getTracks().forEach(t => t.stop());
-        a.srcObject = null;
-      }
-    });
+    Object.values(this.videoElements).forEach(v => this.disposeMediaElement(v));
+    Object.values(this.audioElements).forEach(a => this.disposeMediaElement(a));
     Object.values(this.activeStreams).forEach(s => {
       s.getTracks().forEach(t => t.stop());
     });
+    Object.keys(this.imageBitmaps).forEach(k => this.disposeImageForKey(k));
+    Object.keys(this.imageElements).forEach(k => this.disposeImageForKey(k));
     this.videoElements = {};
     this.audioElements = {};
     this.activeStreams = {};
     this.imageElements = {};
     this.imageBitmaps = {};
     this.activeDeviceIds = {};
+    this.requestingStreams.clear();
+    this.deniedStreams.clear();
     if (MediaManager.instance === this) {
       MediaManager.instance = null;
     }

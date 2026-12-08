@@ -8,7 +8,7 @@ import {
 } from '../../state/types';
 import { createDefaultSource, createDefaultEffect, createDefaultModulator } from '../../state/moduleFactory';
 import { SOURCE_ROWS, EFFECT_ROWS, SourceCtx, EffectCtx } from './moduleControls';
-import { PORT_DEFS, SIGNAL_COLORS, SOURCE_WIRE_COLOR, getPrimaryOutput, MODULE_DISPLAY_NAMES } from './portDefs';
+import { PORT_DEFS, SIGNAL_COLORS, SOURCE_WIRE_COLOR, getPrimaryOutput, getOpticalSensorPorts, MODULE_DISPLAY_NAMES } from './portDefs';
 import { ModuleNode, GhostEdge } from './ModuleNode';
 import { NodeUIState, useNodeLayout } from './useNodeLayout';
 import { getNodeFromLayer, getAllLayerNodes, OUTPUT_ID } from '../../state/graphUtils';
@@ -62,7 +62,9 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
   const layer = propLayer ?? storeLayer;
 
   const updateLayer = useEngineStore(s => s.updateLayer);
-  const updateLayerGraph = useEngineStore(s => s.updateLayerGraph);
+  const connectEdge = useEngineStore(s => s.connectEdge);
+  const disconnectEdge = useEngineStore(s => s.disconnectEdge);
+  const setAutoRouteEnabled = useEngineStore(s => s.setAutoRouteEnabled);
   const setSource = useEngineStore(s => s.setSource);
   const addEffect = useEngineStore(s => s.addEffect);
   const removeEffect = useEngineStore(s => s.removeEffect);
@@ -71,13 +73,14 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
   const updateInputSettings = useEngineStore(s => s.updateInputSettings);
 
   const graphRef = useRef<HTMLDivElement>(null);
+  const nodeSeqRef = useRef(0);
 
   // ── Zoom & Pan State ────────────────────────────────────────────────────────
   const [zoom, setZoom] = useState(1.0);
   const zoomRef = useRef(zoom);
   useEffect(() => { zoomRef.current = zoom; }, [zoom]);
 
-  const { getNodeState, updateNodeState } = useNodeLayout(layer?.id ?? null);
+  const { getNodeState, updateNodeState, removeNodeState } = useNodeLayout(layer?.id ?? null);
   const [stripX, setStripX] = useState(1200);
 
   // Ghost edge for drag-connect
@@ -256,8 +259,9 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
 
   const handleRemoveSource = useCallback(() => {
     if (!layer) return;
+    removeNodeState('source');
     setSource(layer.id, { type: 'None' } as AnySource);
-  }, [layer, setSource]);
+  }, [layer, setSource, removeNodeState]);
 
   const getDefaultSpawnPos = useCallback(() => {
     const el = graphRef.current;
@@ -326,17 +330,19 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
 
   const handleRemoveEffect = useCallback((effectId: string) => {
     if (!layer) return;
+    removeNodeState(effectId);
     removeEffect(layer.id, effectId);
-  }, [layer, removeEffect]);
+  }, [layer, removeEffect, removeNodeState]);
 
   const handleRemoveModulator = useCallback((modId: string) => {
     if (!layer) return;
+    removeNodeState(modId);
     removeModulator(layer.id, modId);
-  }, [layer, removeModulator]);
+  }, [layer, removeModulator, removeNodeState]);
 
   const handleAddModulator = useCallback((type: string, initialPos?: { x: number; y: number }) => {
     if (!layer) return;
-    const newId = `mod_${Date.now()}`;
+    const newId = `mod_${Date.now()}_${++nodeSeqRef.current}`;
     const pos = initialPos || getDefaultSpawnPos();
     if (pos) {
       updateNodeState(newId, pos);
@@ -347,7 +353,7 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
 
   const handleAddEffect = useCallback((type: AnyEffect['type'], initialPos?: { x: number; y: number }) => {
     if (!layer) return;
-    const newId = `effect_${Date.now()}`;
+    const newId = `effect_${Date.now()}_${++nodeSeqRef.current}`;
     const pos = initialPos || getDefaultSpawnPos();
     if (pos) {
       updateNodeState(newId, pos);
@@ -412,20 +418,13 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
         const currentLayer = layerRef.current;
         
         if (isCompatible && targetNodeId !== nodeId && currentGhost && currentLayer) {
-          const newEdge: GraphEdge = {
-            id: `edge_${Date.now()}`,
+          connectEdge(currentLayer.id, {
             fromNodeId: currentGhost.fromNodeId,
             fromPort: currentGhost.fromPort,
             toNodeId: targetNodeId,
             toPort: targetPortId,
             signalType: currentGhost.signalType as SignalType,
-            isAuto: false,
-          };
-          const manualOutputTarget = targetNodeId === OUTPUT_ID ? currentGhost.fromNodeId : currentLayer.graph?.manualOutputTarget;
-          const currentEdges = currentLayer.graph?.edges ?? [];
-          const filtered = currentEdges.filter(e => !(e.toNodeId === targetNodeId && e.toPort === targetPortId && !e.isAuto));
-          const disconnectedPorts = (currentLayer.graph?.disconnectedPorts ?? []).filter(p => p !== `${targetNodeId}.${targetPortId}`);
-          updateLayerGraph(currentLayer.id, { edges: [...filtered, newEdge], manualOutputTarget, disconnectedPorts });
+          });
         }
       }
 
@@ -440,7 +439,7 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
 
     window.addEventListener('pointermove', handleWindowPointerMove);
     window.addEventListener('pointerup', handleWindowPointerUp);
-  }, [updateLayerGraph]);
+  }, [connectEdge]);
 
   const handlePatchbayDrop = useCallback((toNodeId: string, toPort: string) => {
     // This is called from the jack directly sometimes, so we must still support it!
@@ -448,47 +447,22 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
     const currentLayer = layerRef.current;
     if (!currentGhost || !currentLayer) return;
     
-    const newEdge: GraphEdge = {
-      id: `edge_${Date.now()}`,
+    connectEdge(currentLayer.id, {
       fromNodeId: currentGhost.fromNodeId,
       fromPort: currentGhost.fromPort,
       toNodeId,
       toPort,
       signalType: currentGhost.signalType as SignalType,
-      isAuto: false,
-    };
-    // If this is the output edge, record the manual target
-    const manualOutputTarget = toNodeId === OUTPUT_ID ? currentGhost.fromNodeId : currentLayer.graph?.manualOutputTarget;
-    const currentEdges = currentLayer.graph?.edges ?? [];
-    // Remove existing edge for same (toNodeId, toPort) connection
-    const filtered = currentEdges.filter(e => !(e.toNodeId === toNodeId && e.toPort === toPort && !e.isAuto));
-    const disconnectedPorts = (currentLayer.graph?.disconnectedPorts ?? []).filter(p => p !== `${toNodeId}.${toPort}`);
-    updateLayerGraph(currentLayer.id, { edges: [...filtered, newEdge], manualOutputTarget, disconnectedPorts });
+    });
     setGhostEdge(null);
     ghostEdgeRef.current = null;
     setPatchbayNode(null);
-  }, [updateLayerGraph]);
+  }, [connectEdge]);
 
   const handleRemoveEdge = useCallback((edgeId: string) => {
     if (!layer) return;
-    const currentEdges = layer.graph?.edges ?? [];
-    const removedEdge = currentEdges.find(e => e.id === edgeId);
-    if (!removedEdge) return;
-
-    const newEdges = currentEdges.filter(e => e.id !== edgeId);
-    const disconnectedPorts = [...(layer.graph?.disconnectedPorts ?? [])];
-    
-    // If it was auto, or if we want to prevent auto-routing from re-adding it
-    if (removedEdge.isAuto || removedEdge.signalType === 'video') {
-      const portKey = `${removedEdge.toNodeId}.${removedEdge.toPort}`;
-      if (!disconnectedPorts.includes(portKey)) {
-        disconnectedPorts.push(portKey);
-      }
-    }
-
-    const manualOutputTarget = (removedEdge.toNodeId === OUTPUT_ID) ? undefined : layer.graph?.manualOutputTarget;
-    updateLayerGraph(layer.id, { edges: newEdges, manualOutputTarget, disconnectedPorts });
-  }, [layer, updateLayerGraph]);
+    disconnectEdge(layer.id, edgeId);
+  }, [layer, disconnectEdge]);
 
   const handleInputJackPointerDown = useCallback((nodeId: string, portId: string, e: React.PointerEvent) => {
     if (!layer || !graphRef.current) return;
@@ -504,15 +478,17 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
     }
 
     if (existingEdge) {
-      // Pick up the edge!
-      const rect = graphRef.current.getBoundingClientRect();
-      const currentX = e.clientX - rect.left;
-      const currentY = e.clientY - rect.top;
-      
-      const nodeIds = ['source', ...layer.effects.map(ef => ef.id), OUTPUT_ID];
-      const fromIdx = nodeIds.indexOf(existingEdge.fromNodeId);
+      // Pick up the edge cleanly in world coordinates (matching zoom & scroll)
+      const el = graphRef.current;
+      const rect = el.getBoundingClientRect();
+      const k = zoomRef.current;
+      const currentX = (e.clientX - rect.left + el.scrollLeft) / k;
+      const currentY = (e.clientY - rect.top + el.scrollTop) / k;
+
+      const allNodeIds = [...getAllLayerNodes(layer).map(n => n.id), OUTPUT_ID];
+      const fromIdx = allNodeIds.indexOf(existingEdge.fromNodeId);
       const [startX, startY] = getPortCenter(existingEdge.fromNodeId, existingEdge.fromPort, 'out', fromIdx);
-      
+
       handlePortPointerDown(existingEdge.fromNodeId, existingEdge.fromPort, existingEdge.signalType || 'video', startX, startY, currentX, currentY);
       handleRemoveEdge(existingEdge.id);
     }
@@ -644,7 +620,11 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
     let ports: any[] = [];
     if (resolved) {
        const rawPorts = PORT_DEFS[resolved.type] || [];
-       if (resolved.type === 'InterLayerOutput' || resolved.type === 'InterLayerInput') {
+       if (resolved.type === 'OpticalSensor') {
+          const sensorId = (resolved.node as any)?.sensorId;
+          const sensor = useEngineStore.getState().sensorSystem?.sensors?.find(s => s.id === sensorId);
+          ports = getOpticalSensorPorts(sensor);
+       } else if (resolved.type === 'InterLayerOutput' || resolved.type === 'InterLayerInput') {
           const count = (resolved.node as any)?.portCount ?? 1;
           ports = rawPorts.filter(p => p.direction !== (resolved.type === 'InterLayerOutput' ? 'in' : 'out') || parseInt(p.id.split('_')[1]) < count);
        } else {
@@ -1022,6 +1002,18 @@ export function NodeGraph({ layerId, layer: propLayer, videoProgress, onSeek, on
           title="Zoom Out (Ctrl + Wheel Down)"
         >
           −
+        </button>
+        <div className="hud-sep" />
+        <button
+          className={`auto-wire-btn ${(layer.graph?.autoRouteEnabled !== false) ? 'active' : ''}`}
+          onClick={() => setAutoRouteEnabled(layer.id, !(layer.graph?.autoRouteEnabled !== false))}
+          title={
+            layer.graph?.autoRouteEnabled !== false
+              ? 'Auto-Wire is ON: new modules automatically connect (click to freeze current wires & patch manually)'
+              : 'Auto-Wire is OFF: new modules spawn unwired for full manual patching (click to re-enable)'
+          }
+        >
+          ⚡ Auto-Wire: {layer.graph?.autoRouteEnabled !== false ? 'ON' : 'OFF'}
         </button>
         <div className="hud-sep" />
         <button className="zoom-fit-btn" onClick={handleFitView} title="Fit All Modules to Screen">

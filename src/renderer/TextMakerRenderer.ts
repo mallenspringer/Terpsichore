@@ -1,4 +1,12 @@
 import { TextMakerEffect } from '../state/types';
+import {
+  parseRichText,
+  sliceRichTextByVisibleChars,
+  RichTextHeadingLevel,
+  RichTextRun,
+  RichTextLine,
+  RichTextDocument
+} from '../utils/richTextParser';
 
 export interface TextMakerLayoutMetrics {
   /** Normalized tight bounding box of the rendered text block: [minU, minV, maxU, maxV] */
@@ -11,6 +19,8 @@ export interface TextMakerLayoutMetrics {
   lineStepV: number;
   /** Total number of wrapped lines */
   lineCount: number;
+  /** True when the rendered card begins with a Performance Markdown heading (# / ## / ###) */
+  hasTopHeading?: boolean;
 }
 
 interface CachedGlyphEntry {
@@ -21,27 +31,49 @@ interface CachedGlyphEntry {
   metrics: TextMakerLayoutMetrics;
 }
 
+interface WrappedRichRun {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  width: number;
+}
+
+interface WrappedRichLine {
+  headingLevel: RichTextHeadingLevel;
+  runs: WrappedRichRun[];
+  totalWidth: number;
+}
+
 const DEFAULT_METRICS: TextMakerLayoutMetrics = {
   bounds: [0.2, 0.4, 0.8, 0.6],
   headerSplitV: 0.5,
   startV: 0.4,
   lineStepV: 0.1,
-  lineCount: 1
+  lineCount: 1,
+  hasTopHeading: false
 };
 
-export function getFontCssStack(fontFamily: TextMakerEffect['fontFamily'], fontSize: number): string {
+export function getFontCssStack(
+  fontFamily: TextMakerEffect['fontFamily'],
+  fontSize: number,
+  style?: { bold?: boolean; italic?: boolean }
+): string {
+  const isBold = Boolean(style?.bold);
+  const isItalic = Boolean(style?.italic);
+  const slant = isItalic ? 'italic ' : '';
+
   switch (fontFamily) {
     case 'slab_serif':
-      return `800 ${fontSize}px "Rockwell", "Courier New", "Georgia", serif`;
+      return `${slant}${isBold ? 900 : 700} ${fontSize}px "Rockwell", "Courier New", "Georgia", serif`;
     case 'vcr_osd':
-      return `700 ${fontSize}px "Consolas", "Lucida Console", "Courier New", monospace`;
+      return `${slant}${isBold ? 900 : 600} ${fontSize}px "Consolas", "Lucida Console", "Courier New", monospace`;
     case 'brush_script':
-      return `italic 700 ${fontSize}px "Brush Script MT", "Segoe Script", "Georgia", cursive`;
+      return `italic ${isBold ? 900 : 700} ${fontSize}px "Brush Script MT", "Segoe Script", "Georgia", cursive`;
     case 'lcd_digital':
-      return `700 ${fontSize}px "Consolas", "Impact", "Courier New", monospace`;
+      return `${slant}${isBold ? 900 : 600} ${fontSize}px "Consolas", "Impact", "Courier New", monospace`;
     case 'broadcast_sans':
     default:
-      return `900 ${fontSize}px "Arial Black", "Impact", "Segoe UI", sans-serif`;
+      return `${slant}${isBold ? 900 : 700} ${fontSize}px "Arial Black", "Impact", "Segoe UI", sans-serif`;
   }
 }
 
@@ -62,28 +94,56 @@ export class TextMakerRenderer {
     ef: TextMakerEffect,
     width: number = 1280,
     height: number = 720,
-    typewriterProgress: number = 1.0
+    typewriterProgress: number = 1.0,
+    parseMarkdownOverride?: boolean
   ): { canvas: HTMLCanvasElement; dirty: boolean; metrics: TextMakerLayoutMetrics } {
     const safeW = Math.max(64, width);
     const safeH = Math.max(64, height);
+    const mdEnabled = parseMarkdownOverride !== undefined ? parseMarkdownOverride : (ef.parseMarkdown !== false);
 
-    let processedText = rawText || '';
+    // 1. Parse Performance Markdown into structured lines & runs
+    let doc: RichTextDocument = parseRichText(rawText || '', {
+      enabled: mdEnabled,
+      preserveBlackoutPins: false,
+      stripBlackoutBrackets: true
+    });
+
     if (ef.allCaps) {
-      processedText = processedText.toUpperCase();
-    }
-    if (ef.layoutMode === 'crawl') {
-      processedText = processedText
-        .replace(/\r\n/g, '\n')
-        .split('\n')
-        .map(s => s.trim())
-        .filter(Boolean)
-        .join('   •   ');
+      const upperLines: RichTextLine[] = doc.lines.map(l => ({
+        headingLevel: l.headingLevel,
+        runs: l.runs.map(r => ({ ...r, text: r.text.toUpperCase() })),
+        plainText: l.plainText.toUpperCase()
+      }));
+      const plainText = upperLines.map(l => l.plainText).join('\n');
+      doc = {
+        lines: upperLines,
+        plainText,
+        visibleCharCount: plainText.length,
+        hasHeadings: doc.hasHeadings
+      };
     }
 
-    // Apply typewriter slicing if in typewriter mode and progress < 1
-    let displayStr = processedText;
+    if (ef.layoutMode === 'crawl') {
+      const nonEmpty = doc.lines.filter(l => l.plainText.trim().length > 0);
+      const crawlRuns: RichTextRun[] = [];
+      nonEmpty.forEach((line, idx) => {
+        if (idx > 0) {
+          crawlRuns.push({ text: '   •   ', bold: false, italic: false, pin: 'normal' });
+        }
+        line.runs.forEach(r => crawlRuns.push({ ...r }));
+      });
+      const plain = crawlRuns.map(r => r.text).join('');
+      doc = {
+        lines: [{ headingLevel: nonEmpty[0]?.headingLevel ?? 0, runs: crawlRuns, plainText: plain }],
+        plainText: plain,
+        visibleCharCount: plain.length,
+        hasHeadings: (nonEmpty[0]?.headingLevel ?? 0) > 0
+      };
+    }
+
+    // 2. Apply visible-character typewriter slicing (never leaks raw Markdown syntax)
     if (ef.transitionMode === 'typewriter' && typewriterProgress < 0.999) {
-      const totalChars = processedText.length;
+      const totalChars = doc.visibleCharCount;
       const visibleChars = Math.max(0, Math.floor(totalChars * Math.max(0, typewriterProgress)));
       const cursorChar =
         ef.typewriterCursor === 'block'
@@ -91,11 +151,15 @@ export class TextMakerRenderer {
           : ef.typewriterCursor === 'underscore'
           ? '_'
           : '';
-      displayStr = processedText.slice(0, visibleChars) + cursorChar;
+      doc = sliceRichTextByVisibleChars(doc, visibleChars, cursorChar);
     }
 
+    const docSig = doc.lines
+      .map(l => `${l.headingLevel}:${l.runs.map(r => `${r.bold ? 'b' : ''}${r.italic ? 'i' : ''}/${r.text}`).join('`')}`)
+      .join('\n');
+
     const signature = [
-      displayStr,
+      docSig,
       ef.fontFamily,
       ef.fontSize,
       ef.stretchMode,
@@ -139,14 +203,15 @@ export class TextMakerRenderer {
       ctx.clearRect(0, 0, safeW, safeH);
     }
 
-    const trimmed = displayStr.trim();
+    const trimmed = doc.plainText.trim();
     if (!trimmed) {
       entry.metrics = {
         bounds: [0.5, 0.5, 0.5, 0.5],
         headerSplitV: 0.5,
         startV: 0.5,
         lineStepV: 0.1,
-        lineCount: 0
+        lineCount: 0,
+        hasTopHeading: false
       };
       return { canvas: entry.canvas, dirty: true, metrics: entry.metrics };
     }
@@ -156,28 +221,34 @@ export class TextMakerRenderer {
     const stretchX = ef.stretchMode === '2x_wide' ? 1.65 : 1.0;
     const stretchY = ef.stretchMode === '2x_tall' ? 1.65 : 1.0;
     const maxTextWidth = (safeW * 0.82) / stretchX;
+    const headerScale = ef.headerScale ?? 1.4;
 
-    if (ctx) {
-      ctx.font = getFontCssStack(ef.fontFamily, baseFontSize);
-      if ('letterSpacing' in ctx) {
-        (ctx as any).letterSpacing = `${Math.round((ef.letterSpacing ?? 1) * scaleFactor)}px`;
-      }
+    if (ctx && 'letterSpacing' in ctx) {
+      (ctx as any).letterSpacing = `${Math.round((ef.letterSpacing ?? 1) * scaleFactor)}px`;
     }
 
-    const lines =
+    const getLineScale = (headingLevel: RichTextHeadingLevel, lineIdx: number): number => {
+      if (headingLevel === 1) return headerScale;
+      if (headingLevel === 2) return 1 + (headerScale - 1) * 0.55;
+      if (headingLevel === 3) return 1 + (headerScale - 1) * 0.25;
+      if (lineIdx === 0 && ef.headerOverrideEnabled) return headerScale;
+      return 1.0;
+    };
+
+    const wrappedLines: WrappedRichLine[] =
       ef.layoutMode === 'crawl'
-        ? [trimmed]
-        : this.wrapLines(ctx, trimmed, maxTextWidth, ef.headerOverrideEnabled ? (ef.headerScale ?? 1.4) : 1.0, ef.fontFamily, baseFontSize);
+        ? doc.lines.map((l, idx) =>
+            this.measureSingleLine(ctx, l, ef.fontFamily, Math.round(baseFontSize * getLineScale(l.headingLevel, idx)))
+          )
+        : this.wrapRichLines(ctx, doc.lines, maxTextWidth, ef.fontFamily, baseFontSize, getLineScale);
 
     const lineMult = ef.lineHeight ?? 1.25;
+    const lineStepPxs = wrappedLines.map((wl, idx) => {
+      const lScale = getLineScale(wl.headingLevel, idx);
+      return baseFontSize * lScale * lineMult * stretchY;
+    });
     const bodyStepPx = baseFontSize * lineMult * stretchY;
-    const headerScale = ef.headerOverrideEnabled ? (ef.headerScale ?? 1.4) : 1.0;
-    const headerStepPx = baseFontSize * headerScale * lineMult * stretchY;
-
-    const totalHeightPx =
-      lines.length === 0
-        ? 0
-        : headerStepPx + Math.max(0, lines.length - 1) * bodyStepPx;
+    const totalHeightPx = lineStepPxs.reduce((acc, s) => acc + s, 0);
 
     const startYPx = (safeH - totalHeightPx) / 2;
     let maxMeasuredW = 0;
@@ -188,45 +259,52 @@ export class TextMakerRenderer {
     }
 
     let currentTopY = startYPx;
-    let headerSplitYPx = startYPx + headerStepPx;
+    const hasTopHeading = wrappedLines.length > 0 && wrappedLines[0].headingLevel > 0;
+    let headerSplitYPx = startYPx + (lineStepPxs[0] ?? bodyStepPx);
+    let inTopHeadingBlock = hasTopHeading;
 
-    for (let i = 0; i < lines.length; i++) {
-      const isHeader = i === 0 && ef.headerOverrideEnabled;
-      const lineFontSize = isHeader ? Math.round(baseFontSize * headerScale) : baseFontSize;
-      const stepPx = isHeader ? headerStepPx : bodyStepPx;
+    for (let i = 0; i < wrappedLines.length; i++) {
+      const wl = wrappedLines[i];
+      const lScale = getLineScale(wl.headingLevel, i);
+      const lineFontSize = Math.round(baseFontSize * lScale);
+      const stepPx = lineStepPxs[i];
       const lineCenterY = currentTopY + stepPx / 2;
 
-      if (ctx) {
-        ctx.font = getFontCssStack(ef.fontFamily, lineFontSize);
-      }
-      const measured = ctx && ctx.measureText ? ctx.measureText(lines[i]).width : lines[i].length * lineFontSize * 0.6;
-      const stretchedW = measured * stretchX;
+      const stretchedW = wl.totalWidth * stretchX;
       if (stretchedW > maxMeasuredW) {
         maxMeasuredW = stretchedW;
       }
 
-      if (ctx) {
-        ctx.save();
-        let anchorX = safeW / 2;
+      if (ctx && wl.runs.length > 0) {
+        let startX = (safeW - stretchedW) / 2;
         if (ef.textAlign === 'left') {
-          anchorX = safeW * 0.12;
-          ctx.textAlign = 'left';
+          startX = safeW * 0.12;
         } else if (ef.textAlign === 'right') {
-          anchorX = safeW * 0.88;
-          ctx.textAlign = 'right';
-        } else {
-          anchorX = safeW / 2;
-          ctx.textAlign = 'center';
+          startX = safeW * 0.88 - stretchedW;
         }
 
-        ctx.translate(anchorX, lineCenterY);
-        ctx.scale(stretchX, stretchY);
-        ctx.fillText(lines[i], 0, 0);
-        ctx.restore();
+        let cursorX = startX;
+        for (const run of wl.runs) {
+          ctx.save();
+          ctx.font = getFontCssStack(ef.fontFamily, lineFontSize, {
+            bold: run.bold || wl.headingLevel > 0,
+            italic: run.italic
+          });
+          ctx.textAlign = 'left';
+          ctx.translate(cursorX, lineCenterY);
+          ctx.scale(stretchX, stretchY);
+          ctx.fillText(run.text, 0, 0);
+          ctx.restore();
+          cursorX += run.width * stretchX;
+        }
       }
 
       if (i === 0) {
         headerSplitYPx = currentTopY + stepPx;
+      } else if (inTopHeadingBlock && wl.headingLevel > 0) {
+        headerSplitYPx = currentTopY + stepPx;
+      } else {
+        inTopHeadingBlock = false;
       }
       currentTopY += stepPx;
     }
@@ -254,52 +332,126 @@ export class TextMakerRenderer {
       headerSplitV: Math.max(0, Math.min(1, headerSplitYPx / safeH)),
       startV: Math.max(0, Math.min(1, startYPx / safeH)),
       lineStepV: Math.max(0.01, bodyStepPx / safeH),
-      lineCount: lines.length
+      lineCount: wrappedLines.length,
+      hasTopHeading
     };
 
     return { canvas: entry.canvas, dirty: true, metrics: entry.metrics };
   }
 
-  private wrapLines(
+  private measureTextPiece(
     ctx: CanvasRenderingContext2D | null,
-    text: string,
-    maxWidth: number,
-    headerScale: number,
     fontFamily: TextMakerEffect['fontFamily'],
-    baseFontSize: number
-  ): string[] {
-    const rawLines = text.replace(/\r\n/g, '\n').split('\n');
-    const result: string[] = [];
+    fontSize: number,
+    text: string,
+    bold: boolean,
+    italic: boolean
+  ): number {
+    if (!text) return 0;
+    if (ctx && ctx.measureText) {
+      ctx.font = getFontCssStack(fontFamily, fontSize, { bold, italic });
+      return ctx.measureText(text).width;
+    }
+    return text.length * fontSize * 0.6;
+  }
 
-    for (let r = 0; r < rawLines.length; r++) {
-      const rawLine = rawLines[r];
-      if (!rawLine.trim()) {
-        result.push('');
+  private measureSingleLine(
+    ctx: CanvasRenderingContext2D | null,
+    line: RichTextLine,
+    fontFamily: TextMakerEffect['fontFamily'],
+    fontSize: number
+  ): WrappedRichLine {
+    let totalWidth = 0;
+    const runs: WrappedRichRun[] = line.runs.map(r => {
+      const w = this.measureTextPiece(ctx, fontFamily, fontSize, r.text, r.bold || line.headingLevel > 0, r.italic);
+      totalWidth += w;
+      return { text: r.text, bold: r.bold, italic: r.italic, width: w };
+    });
+    return { headingLevel: line.headingLevel, runs, totalWidth };
+  }
+
+  private wrapRichLines(
+    ctx: CanvasRenderingContext2D | null,
+    richLines: RichTextLine[],
+    maxWidth: number,
+    fontFamily: TextMakerEffect['fontFamily'],
+    baseFontSize: number,
+    getLineScale: (headingLevel: RichTextHeadingLevel, lineIdx: number) => number
+  ): WrappedRichLine[] {
+    const result: WrappedRichLine[] = [];
+
+    for (let rIdx = 0; rIdx < richLines.length; rIdx++) {
+      const rawLine = richLines[rIdx];
+      if (!rawLine.plainText.trim()) {
+        result.push({ headingLevel: 0, runs: [], totalWidth: 0 });
         continue;
       }
-      const isFirst = result.length === 0 && r === 0;
-      if (ctx) {
-        ctx.font = getFontCssStack(fontFamily, isFirst ? Math.round(baseFontSize * headerScale) : baseFontSize);
-      }
 
-      const words = rawLine.split(/\s+/);
-      let currentLine = '';
-
-      for (const word of words) {
-        const testLine = currentLine ? `${currentLine} ${word}` : word;
-        const metrics = ctx && ctx.measureText ? ctx.measureText(testLine) : { width: testLine.length * 14 };
-        if (metrics.width > maxWidth && currentLine) {
-          result.push(currentLine);
-          currentLine = word;
-          if (ctx) {
-            ctx.font = getFontCssStack(fontFamily, baseFontSize);
-          }
-        } else {
-          currentLine = testLine;
+      // Tokenize runs into alternating word / whitespace pieces preserving bold & italic
+      const pieces: { text: string; isSpace: boolean; bold: boolean; italic: boolean }[] = [];
+      for (const run of rawLine.runs) {
+        const parts = run.text.split(/(\s+)/);
+        for (const p of parts) {
+          if (!p) continue;
+          pieces.push({
+            text: p,
+            isSpace: /^\s+$/.test(p),
+            bold: run.bold,
+            italic: run.italic
+          });
         }
       }
-      if (currentLine) {
-        result.push(currentLine);
+
+      let curRuns: WrappedRichRun[] = [];
+      let curWidth = 0;
+
+      const pushLine = () => {
+        // Trim trailing whitespace runs on wrapped line
+        while (curRuns.length > 0 && /^\s+$/.test(curRuns[curRuns.length - 1].text)) {
+          const popped = curRuns.pop()!;
+          curWidth -= popped.width;
+        }
+        result.push({
+          headingLevel: rawLine.headingLevel,
+          runs: curRuns,
+          totalWidth: Math.max(0, curWidth)
+        });
+        curRuns = [];
+        curWidth = 0;
+      };
+
+      for (const piece of pieces) {
+        const lineFontSize = Math.round(baseFontSize * getLineScale(rawLine.headingLevel, result.length));
+        const effBold = piece.bold || rawLine.headingLevel > 0;
+
+        // Skip leading whitespace at the start of a wrapped line
+        if (curRuns.length === 0 && piece.isSpace) continue;
+
+        const pieceW = this.measureTextPiece(ctx, fontFamily, lineFontSize, piece.text, effBold, piece.italic);
+
+        if (!piece.isSpace && curRuns.length > 0 && curWidth + pieceW > maxWidth) {
+          pushLine();
+        }
+
+        // Recalculate width if line index changed from 0 (header) to 1 (body)
+        const activeFontSize = Math.round(baseFontSize * getLineScale(rawLine.headingLevel, result.length));
+        const finalW =
+          activeFontSize === lineFontSize
+            ? pieceW
+            : this.measureTextPiece(ctx, fontFamily, activeFontSize, piece.text, effBold, piece.italic);
+
+        const prev = curRuns[curRuns.length - 1];
+        if (prev && prev.bold === piece.bold && prev.italic === piece.italic) {
+          prev.text += piece.text;
+          prev.width += finalW;
+        } else {
+          curRuns.push({ text: piece.text, bold: piece.bold, italic: piece.italic, width: finalW });
+        }
+        curWidth += finalW;
+      }
+
+      if (curRuns.length > 0) {
+        pushLine();
       }
     }
 

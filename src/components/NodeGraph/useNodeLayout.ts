@@ -58,5 +58,15 @@ export function useNodeLayout(layerId: string | null) {
     });
   }, [layerId]);
 
-  return { getNodeState, updateNodeState };
+  const removeNodeState = useCallback((nodeId: string) => {
+    setLayout(prev => {
+      if (!(nodeId in prev)) return prev;
+      const next = { ...prev };
+      delete next[nodeId];
+      if (layerId) saveLayout(layerId, next);
+      return next;
+    });
+  }, [layerId]);
+
+  return { getNodeState, updateNodeState, removeNodeState };
 }

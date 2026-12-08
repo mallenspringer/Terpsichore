@@ -1,3 +1,13 @@
+import {
+  parseRichText,
+  RichTextHeadingLevel,
+  RichTextLine,
+  RichTextRun,
+  serializeHeadingPrefix,
+  serializeRichLineToMarkdown,
+  serializeRichRunToMarkdown
+} from './richTextParser';
+
 export type PoetryUnit = 'word' | 'line' | 'stanza';
 export type PoetryRevealMode = 'single' | 'accumulate_line' | 'accumulate_stanza';
 
@@ -7,55 +17,108 @@ export interface PoetryToken {
   stanzaIndex: number;
   isLineEnd: boolean;
   isStanzaEnd: boolean;
+  headingLevel?: RichTextHeadingLevel;
+}
+
+/**
+ * Splits a rich line into styled word strings (each individually re-wrapped in its active
+ * Performance Markdown markers so downstream renderers never receive unclosed `**` or `*`).
+ */
+function extractStyledWordsFromLine(line: RichTextLine): string[] {
+  const words: string[] = [];
+  let curParts: RichTextRun[] = [];
+
+  const flushWord = () => {
+    if (curParts.length === 0) return;
+    words.push(curParts.map(serializeRichRunToMarkdown).join(''));
+    curParts = [];
+  };
+
+  for (const run of line.runs) {
+    const pieces = run.text.split(/(\s+)/);
+    for (const p of pieces) {
+      if (!p) continue;
+      if (/^\s+$/.test(p)) {
+        flushWord();
+      } else {
+        const prev = curParts[curParts.length - 1];
+        if (prev && prev.bold === run.bold && prev.italic === run.italic && prev.pin === run.pin) {
+          prev.text += p;
+        } else {
+          curParts.push({ text: p, bold: run.bold, italic: run.italic, pin: run.pin });
+        }
+      }
+    }
+  }
+  flushWord();
+  return words;
 }
 
 /**
  * Splits multi-line / multi-stanza poetry or prose into sequential step tokens.
- * Blank lines delimit stanzas; single newlines delimit lines; whitespace delimits words.
+ * Strips HTML stage comments (`<!-- ... -->`), preserves Performance Markdown headings and
+ * inline bold/italic cleanly across word/line/stanza boundaries.
  */
 export function tokenizePoetry(rawText: string, unit: PoetryUnit): PoetryToken[] {
-  const normalized = (rawText || '').replace(/\r\n?/g, '\n').trim();
-  if (!normalized) return [];
+  const doc = parseRichText(rawText || '', {
+    enabled: true,
+    preserveBlackoutPins: true,
+    stripBlackoutBrackets: true
+  });
+  if (!doc.plainText.trim()) return [];
 
-  const rawStanzas = normalized.split(/\n\s*\n+/).map(s => s.trim()).filter(Boolean);
+  // Group non-empty rich lines into stanzas separated by blank lines
+  const stanzas: RichTextLine[][] = [];
+  let currentStanza: RichTextLine[] = [];
+
+  for (const line of doc.lines) {
+    if (!line.plainText.trim()) {
+      if (currentStanza.length > 0) {
+        stanzas.push(currentStanza);
+        currentStanza = [];
+      }
+    } else {
+      currentStanza.push(line);
+    }
+  }
+  if (currentStanza.length > 0) {
+    stanzas.push(currentStanza);
+  }
+
   const tokens: PoetryToken[] = [];
   let globalLineIndex = 0;
 
-  rawStanzas.forEach((stanzaBlock, stanzaIdx) => {
-    const lines = stanzaBlock
-      .split('\n')
-      .map(l => l.trim())
-      .filter(Boolean);
-    if (lines.length === 0) return;
-
+  stanzas.forEach((stanzaLines, stanzaIdx) => {
     if (unit === 'stanza') {
       tokens.push({
-        text: lines.join('\n'),
+        text: stanzaLines.map(serializeRichLineToMarkdown).join('\n'),
         lineIndex: globalLineIndex,
         stanzaIndex: stanzaIdx,
         isLineEnd: true,
         isStanzaEnd: true,
+        headingLevel: stanzaLines[0]?.headingLevel ?? 0,
       });
-      globalLineIndex += lines.length;
+      globalLineIndex += stanzaLines.length;
       return;
     }
 
-    lines.forEach((line, lineOffset) => {
-      const isLastLineOfStanza = lineOffset === lines.length - 1;
+    stanzaLines.forEach((line, lineOffset) => {
+      const isLastLineOfStanza = lineOffset === stanzaLines.length - 1;
       const curLineIdx = globalLineIndex++;
 
       if (unit === 'line') {
         tokens.push({
-          text: line,
+          text: serializeRichLineToMarkdown(line),
           lineIndex: curLineIdx,
           stanzaIndex: stanzaIdx,
           isLineEnd: true,
           isStanzaEnd: isLastLineOfStanza,
+          headingLevel: line.headingLevel,
         });
         return;
       }
 
-      const words = line.split(/\s+/).filter(Boolean);
+      const words = extractStyledWordsFromLine(line);
       words.forEach((word, wordIdx) => {
         const isLastWordOfLine = wordIdx === words.length - 1;
         tokens.push({
@@ -64,6 +127,7 @@ export function tokenizePoetry(rawText: string, unit: PoetryUnit): PoetryToken[]
           stanzaIndex: stanzaIdx,
           isLineEnd: isLastWordOfLine,
           isStanzaEnd: isLastWordOfLine && isLastLineOfStanza,
+          headingLevel: line.headingLevel,
         });
       });
     });
@@ -74,6 +138,7 @@ export function tokenizePoetry(rawText: string, unit: PoetryUnit): PoetryToken[]
 
 /**
  * Formats the displayed string for step `index` given the active reveal mode.
+ * Applies heading prefix (`# `, `## `, `### `) once per accumulated line.
  */
 export function formatPoetryStep(
   tokens: PoetryToken[],
@@ -84,8 +149,14 @@ export function formatPoetryStep(
   const safeIdx = Math.max(0, Math.min(tokens.length - 1, Math.floor(index)));
   const active = tokens[safeIdx];
 
+  const withHeadingPrefix = (text: string, level?: RichTextHeadingLevel) => {
+    if (!level) return text;
+    const prefix = serializeHeadingPrefix(level);
+    return text.startsWith(prefix) ? text : `${prefix}${text}`;
+  };
+
   if (revealMode === 'single') {
-    return active.text;
+    return withHeadingPrefix(active.text, active.headingLevel);
   }
 
   if (revealMode === 'accumulate_line') {
@@ -95,22 +166,22 @@ export function formatPoetryStep(
         parts.push(tokens[i].text);
       }
     }
-    return parts.join(' ');
+    return withHeadingPrefix(parts.join(' '), active.headingLevel);
   }
 
   // accumulate_stanza: group by lineIndex within active.stanzaIndex
-  const linesByIdx: Map<number, string[]> = new Map();
+  const linesByIdx: Map<number, { level?: RichTextHeadingLevel; parts: string[] }> = new Map();
   for (let i = 0; i <= safeIdx; i++) {
     const tok = tokens[i];
     if (tok.stanzaIndex !== active.stanzaIndex) continue;
     let bucket = linesByIdx.get(tok.lineIndex);
     if (!bucket) {
-      bucket = [];
+      bucket = { level: tok.headingLevel, parts: [] };
       linesByIdx.set(tok.lineIndex, bucket);
     }
-    bucket.push(tok.text);
+    bucket.parts.push(tok.text);
   }
   return Array.from(linesByIdx.values())
-    .map(words => words.join(' '))
+    .map(b => withHeadingPrefix(b.parts.join(' '), b.level))
     .join('\n');
 }

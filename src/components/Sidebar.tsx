@@ -1,8 +1,16 @@
 import { useState, useRef, useEffect } from 'react';
 import { useEngineStore } from '../state/store';
-import { VideoFileSource, ImageFileSource } from '../state/types';
+import { VideoFileSource, ImageFileSource, LayerBlendMode } from '../state/types';
+import { evaluateLayerVisibility } from '../utils/layerCulling';
 import { createDefaultSource, createDefaultEffect, createDefaultModulator } from '../state/moduleFactory';
 import { exportProject, importProject, newProjectWithConfirmation } from '../utils/projectPersistence';
+import {
+  VideoRecorder,
+  RecordingContainerFormat,
+  isFormatSupported,
+  triggerVideoDownload,
+} from '../utils/VideoRecorder';
+import { AudioEngine } from '../state/AudioEngine';
 import {
   ALL_MODULES,
   CATEGORIES,
@@ -75,12 +83,13 @@ function ContextMenu({
 
 // ─── Collapsible Section ──────────────────────────────────────────────────────
 
-function SbSection({ title, children, className = '' }: {
+function SbSection({ title, children, className = '', defaultOpen = true }: {
   title: string;
   children: React.ReactNode;
   className?: string;
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <div className={`sb-section ${className}`}>
       <div
@@ -113,9 +122,10 @@ interface SidebarProps {
   onSelectLayer: (id: string) => void;
   onOpenMidiModal?: () => void;
   onOpenSensorModal?: () => void;
+  getCanvas?: () => HTMLCanvasElement | null;
 }
 
-export function Sidebar({ activeLayerId, onSelectLayer, onOpenMidiModal, onOpenSensorModal }: SidebarProps) {
+export function Sidebar({ activeLayerId, onSelectLayer, onOpenMidiModal, onOpenSensorModal, getCanvas }: SidebarProps) {
   const layers = useEngineStore(s => s.layers);
   const layerOrder = useEngineStore(s => s.layerOrder);
   const resolution = useEngineStore(s => s.resolution);
@@ -136,6 +146,100 @@ export function Sidebar({ activeLayerId, onSelectLayer, onOpenMidiModal, onOpenS
   const triggerGlobalReset = useEngineStore(s => s.triggerGlobalReset);
   const midiOverlayActive = useEngineStore(s => s.midiOverlayActive);
   const setMidiOverlayActive = useEngineStore(s => s.setMidiOverlayActive);
+  const isRecording = useEngineStore(s => s.isRecording);
+  const setIsRecording = useEngineStore(s => s.setIsRecording);
+  const toggleLayerSolo = useEngineStore(s => s.toggleLayerSolo);
+  const masterBus = useEngineStore(s => s.masterBus);
+  const setMasterBus = useEngineStore(s => s.setMasterBus);
+
+  const visibilityPlan = evaluateLayerVisibility(layers, layerOrder, interLayerEdges);
+
+  const recorderRef = useRef<VideoRecorder | null>(null);
+  const audioTapRef = useRef<{ stream: MediaStream; dispose: () => void } | null>(null);
+  const [recordFps, setRecordFps] = useState<number>(60);
+  const [recordBitrate, setRecordBitrate] = useState<number>(20);
+  const [recordIncludeAudio, setRecordIncludeAudio] = useState<boolean>(true);
+  const [recordFormat, setRecordFormat] = useState<RecordingContainerFormat>(() =>
+    isFormatSupported('mp4', true) ? 'mp4' : 'webm'
+  );
+  const mp4Supported = isFormatSupported('mp4', recordIncludeAudio);
+  const effectiveRecordFormat: RecordingContainerFormat =
+    recordFormat === 'mp4' && !mp4Supported ? 'webm' : recordFormat;
+  const [recordElapsedSec, setRecordElapsedSec] = useState<number>(0);
+  const [recordError, setRecordError] = useState<string | null>(null);
+  const [lastRecordedInfo, setLastRecordedInfo] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordElapsedSec(0);
+      return;
+    }
+    const startMs = Date.now();
+    const timer = window.setInterval(() => {
+      setRecordElapsedSec(Math.floor((Date.now() - startMs) / 1000));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
+
+  const formatElapsed = (sec: number) => {
+    const m = Math.floor(sec / 60).toString().padStart(2, '0');
+    const s = (sec % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  const handleToggleRecording = async () => {
+    setRecordError(null);
+    if (isRecording && recorderRef.current) {
+      try {
+        const result = await recorderRef.current.stop();
+        audioTapRef.current?.dispose();
+        audioTapRef.current = null;
+        setIsRecording(false);
+        const safeName = (projectName || 'terpsichore').replace(/[^a-z0-9_\-]+/gi, '_').toLowerCase();
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const filename = `${safeName}_${resolution.width}x${resolution.height}_${stamp}.${result.extension}`;
+        triggerVideoDownload(result.blob, filename);
+        const mb = (result.blob.size / (1024 * 1024)).toFixed(1);
+        setLastRecordedInfo(`Saved ${filename} (${mb} MB)`);
+      } catch (err: any) {
+        audioTapRef.current?.dispose();
+        audioTapRef.current = null;
+        setIsRecording(false);
+        setRecordError(err?.message || 'Failed to stop recording');
+      }
+      return;
+    }
+
+    const canvas = getCanvas?.() ?? document.querySelector('canvas');
+    if (!canvas) {
+      setRecordError('Render canvas not available.');
+      return;
+    }
+
+    try {
+      const recorder = new VideoRecorder();
+      let audioStream: MediaStream | null = null;
+      if (recordIncludeAudio) {
+        const tap = AudioEngine.getInstance().createMasterAudioStream();
+        audioTapRef.current = tap;
+        audioStream = tap.stream;
+      }
+      recorder.start(canvas, {
+        fps: recordFps,
+        bitrateMbps: recordBitrate,
+        format: effectiveRecordFormat,
+        audioStream,
+      });
+      recorderRef.current = recorder;
+      setLastRecordedInfo(null);
+      setIsRecording(true);
+    } catch (err: any) {
+      audioTapRef.current?.dispose();
+      audioTapRef.current = null;
+      setIsRecording(false);
+      setRecordError(err?.message || 'Failed to start recording');
+    }
+  };
 
   const [ghostSidebarJack, setGhostSidebarJack] = useState<{    layerId: string;
     effectId: string;
@@ -522,12 +626,113 @@ export function Sidebar({ activeLayerId, onSelectLayer, onOpenMidiModal, onOpenS
         </div>
       </SbSection>
 
+      {/* ── Section A0: Video Recorder (collapsed by default) ── */}
+      <SbSection title="Recorder" defaultOpen={false}>
+        <div className="sb-resolution-row">
+          <label>Capture</label>
+          <span style={{ fontSize: 10, color: '#9ad', fontFamily: 'monospace' }}>
+            {resolution.width} × {resolution.height}
+          </span>
+        </div>
+        <div className="sb-resolution-row">
+          <label>Format</label>
+          <select
+            value={effectiveRecordFormat}
+            disabled={isRecording}
+            onChange={e => setRecordFormat(e.target.value as RecordingContainerFormat)}
+          >
+            <option value="mp4" disabled={!mp4Supported}>
+              {mp4Supported ? 'MP4 (H.264)' : 'MP4 (Unsupported)'}
+            </option>
+            <option value="webm">WebM (VP9)</option>
+          </select>
+        </div>
+        <div className="sb-resolution-row">
+          <label>Frame Rate</label>
+          <select
+            value={recordFps}
+            disabled={isRecording}
+            onChange={e => setRecordFps(Number(e.target.value))}
+          >
+            <option value={30}>30 fps</option>
+            <option value={60}>60 fps</option>
+          </select>
+        </div>
+        <div className="sb-resolution-row">
+          <label>Bitrate</label>
+          <select
+            value={recordBitrate}
+            disabled={isRecording}
+            onChange={e => setRecordBitrate(Number(e.target.value))}
+          >
+            <option value={8}>8 Mbps</option>
+            <option value={15}>15 Mbps</option>
+            <option value={20}>20 Mbps</option>
+            <option value={35}>35 Mbps</option>
+          </select>
+        </div>
+        <div className="sb-resolution-row">
+          <label>Audio</label>
+          <button
+            disabled={isRecording}
+            onClick={() => setRecordIncludeAudio(v => !v)}
+            style={{
+              flex: 1,
+              background: recordIncludeAudio ? '#1a3a5f' : '#222',
+              color: recordIncludeAudio ? '#4a9eff' : '#888',
+              border: '1px solid currentColor',
+              borderRadius: 3,
+              fontSize: 10,
+              padding: '2px 8px',
+              cursor: isRecording ? 'not-allowed' : 'pointer',
+              fontFamily: 'inherit',
+            }}
+          >
+            {recordIncludeAudio ? '🔊 Include Master Audio' : '🔇 Video Only'}
+          </button>
+        </div>
+        <button
+          onClick={handleToggleRecording}
+          style={{
+            width: '100%',
+            marginTop: 4,
+            background: isRecording ? '#7a1616' : '#1b4d2e',
+            color: '#fff',
+            border: `1px solid ${isRecording ? '#ff4d4d' : '#2ecc71'}`,
+            borderRadius: 4,
+            fontSize: 11,
+            fontWeight: 600,
+            padding: '5px 8px',
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+          }}
+        >
+          {isRecording ? `⏹ STOP RECORDING (${formatElapsed(recordElapsedSec)})` : '⏺ RECORD VIDEO'}
+        </button>
+        {recordError && (
+          <div style={{ marginTop: 4, fontSize: 10, color: '#ff6b6b' }}>
+            {recordError}
+          </div>
+        )}
+        {lastRecordedInfo && !isRecording && (
+          <div style={{ marginTop: 4, fontSize: 10, color: '#6ee7b7', wordBreak: 'break-word' }}>
+            {lastRecordedInfo}
+          </div>
+        )}
+      </SbSection>
+
       {/* ── Section A: Canvas & Global ── */}
       <SbSection title="Canvas">
         <div className="sb-resolution-row">
           <label>Resolution</label>
           <select
             value={`${resolution.width}x${resolution.height}`}
+            disabled={isRecording}
+            title={isRecording ? 'Stop recording before changing resolution' : undefined}
             onChange={e => {
               const [w, h] = e.target.value.split('x').map(Number);
               setResolution(w, h);
@@ -621,14 +826,33 @@ export function Sidebar({ activeLayerId, onSelectLayer, onOpenMidiModal, onOpenS
             if (!layer) return null;
             const isActive = activeLayerId === id;
             const isDragging = activeDragIdx === index;
+            const vis = visibilityPlan.byId[id];
+            const isCulled = vis && !vis.shouldComposite;
+            const cullLabel =
+              vis?.cullReason === 'occluded'
+                ? 'OCCLUDED'
+                : vis?.cullReason === 'zero_alpha'
+                ? '0% α'
+                : vis?.cullReason === 'soloed_out'
+                ? 'SOLOED OUT'
+                : vis?.cullReason === 'muted'
+                ? 'MUTED'
+                : null;
             return (
               <div
                 key={id}
                 data-layer-id={id}
                 className={`layer-row ${isActive ? 'active' : ''} ${isDragging ? 'dragging' : ''}`}
+                style={{
+                  flexDirection: 'column',
+                  alignItems: 'stretch',
+                  gap: 4,
+                  opacity: isCulled ? 0.62 : 1,
+                }}
                 onPointerDown={e => handleLayerPointerDown(e, index)}
                 onClick={() => onSelectLayer(id)}
               >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%' }}>
                 <span className="drag-handle" title="Drag to reorder">⠿</span>
                 <span className="layer-z-badge" title={`z = ${index}`}>z{index}</span>
                 <div 
@@ -779,15 +1003,172 @@ export function Sidebar({ activeLayerId, onSelectLayer, onOpenMidiModal, onOpenS
                   onClick={e => handleRemoveLayer(id, e)}
                   title="Remove layer"
                 >✕</button>
+                </div>
+
+                {/* Console Channel Strip Sub-Row: Alpha, Blend, Solo, Opaque, KeepAlive */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingLeft: 14,
+                    fontSize: 9,
+                  }}
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={e => e.stopPropagation()}
+                >
+                  <span style={{ color: '#888', fontFamily: 'monospace', minWidth: 26 }}>
+                    α{Math.round((layer.opacity ?? 1) * 100)}
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={layer.opacity ?? 1}
+                    onChange={e => updateLayer(id, { opacity: Number(e.target.value) })}
+                    title={`Layer Alpha: ${Math.round((layer.opacity ?? 1) * 100)}%`}
+                    style={{ flex: 1, minWidth: 44, height: 12, accentColor: '#4a9eff', cursor: 'pointer' }}
+                  />
+                  <select
+                    value={layer.blendMode || 'normal'}
+                    onChange={e => updateLayer(id, { blendMode: e.target.value as LayerBlendMode })}
+                    title="Blend Mode"
+                    style={{
+                      background: '#161616',
+                      color: '#bbb',
+                      border: '1px solid #333',
+                      borderRadius: 2,
+                      fontSize: 9,
+                      padding: '1px 2px',
+                      maxWidth: 56,
+                    }}
+                  >
+                    <option value="normal">Norm</option>
+                    <option value="add">Add</option>
+                    <option value="screen">Scrn</option>
+                    <option value="multiply">Mult</option>
+                    <option value="overlay">Ovly</option>
+                    <option value="difference">Diff</option>
+                  </select>
+                  <button
+                    onClick={() => toggleLayerSolo(id)}
+                    title={layer.solo ? 'Unsolo layer' : 'Solo layer'}
+                    style={{
+                      background: layer.solo ? '#b58900' : '#1d1d1d',
+                      color: layer.solo ? '#000' : '#888',
+                      border: '1px solid #333',
+                      borderRadius: 2,
+                      fontSize: 9,
+                      fontWeight: 700,
+                      padding: '1px 4px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    S
+                  </button>
+                  <button
+                    onClick={() => updateLayer(id, { opaque: !layer.opaque })}
+                    title={layer.opaque ? 'Opaque ON: culls layers below when at 100% normal blend' : 'Mark layer as Opaque to cull occluded layers below'}
+                    style={{
+                      background: layer.opaque ? '#1f4a3a' : '#1d1d1d',
+                      color: layer.opaque ? '#6ee7b7' : '#777',
+                      border: '1px solid #333',
+                      borderRadius: 2,
+                      fontSize: 9,
+                      fontWeight: 700,
+                      padding: '1px 4px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    O
+                  </button>
+                  <button
+                    onClick={() => updateLayer(id, { keepAlive: !layer.keepAlive })}
+                    title={layer.keepAlive ? 'Keep Alive ON: simulation runs even when visually culled' : 'Keep Alive OFF: GPU passes skipped when culled'}
+                    style={{
+                      background: layer.keepAlive ? '#2c2552' : '#1d1d1d',
+                      color: layer.keepAlive ? '#a78bfa' : '#777',
+                      border: '1px solid #333',
+                      borderRadius: 2,
+                      fontSize: 9,
+                      fontWeight: 700,
+                      padding: '1px 4px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    K
+                  </button>
+                </div>
+
+                {cullLabel && (
+                  <div
+                    style={{
+                      paddingLeft: 14,
+                      fontSize: 8.5,
+                      fontFamily: 'monospace',
+                      color: vis.keptAliveByDependency ? '#a78bfa' : '#d97706',
+                      letterSpacing: '0.04em',
+                    }}
+                  >
+                    {cullLabel}
+                    {vis.keptAliveByDependency ? ' · SIM KEPT ALIVE' : ' · GPU CULLED'}
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
 
+        {/* Main Bus Quick Controls */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            marginTop: 6,
+            padding: '4px 6px',
+            background: '#141414',
+            border: '1px solid #262626',
+            borderRadius: 3,
+            fontSize: 9.5,
+          }}
+        >
+          <span style={{ color: '#888', fontFamily: 'monospace' }}>
+            BUS α{Math.round((masterBus?.masterOpacity ?? 1) * 100)}
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={masterBus?.masterOpacity ?? 1}
+            onChange={e => setMasterBus({ masterOpacity: Number(e.target.value) })}
+            title="Master Bus Opacity"
+            style={{ flex: 1, height: 12, accentColor: '#00ffaa', cursor: 'pointer' }}
+          />
+          <button
+            onClick={() => setMasterBus({ blackout: !masterBus?.blackout })}
+            title="Instant Master Blackout"
+            style={{
+              background: masterBus?.blackout ? '#b91c1c' : '#222',
+              color: masterBus?.blackout ? '#fff' : '#aaa',
+              border: `1px solid ${masterBus?.blackout ? '#ef4444' : '#3a3a3a'}`,
+              borderRadius: 2,
+              fontSize: 9,
+              fontWeight: 700,
+              padding: '2px 5px',
+              cursor: 'pointer',
+            }}
+          >
+            BLK
+          </button>
+        </div>
+
         <button
           className="sb-add-layer-btn"
           onClick={handleAddLayer}
-          disabled={layerCount >= 4}
+          disabled={layerCount >= 12}
         >
           + Add Layer
         </button>

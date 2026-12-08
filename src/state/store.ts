@@ -1,7 +1,16 @@
 import { create } from 'zustand';
-import { LayerState, LayerGraph, InterLayerEdge, EngineState, PortSettings, AnySource, AnyEffect, MidiBinding, AbsoluteTargetSpec, QueryTargetSpec, SensorZoneConfig } from './types';
-import { buildAutoEdges } from './graphUtils';
+import { LayerState, LayerGraph, GraphEdge, InterLayerEdge, EngineState, PortSettings, AnySource, AnyEffect, MidiBinding, AbsoluteTargetSpec, QueryTargetSpec, SensorZoneConfig, MasterBusState } from './types';
+import {
+  pruneLayerGraph,
+  autoWireNewNode,
+  removeNodeFromGraph,
+  isSingleInputPort,
+  getAllLayerNodes,
+  wouldCreateVideoCycle,
+  OUTPUT_ID
+} from './graphUtils';
 import { AudioEngine } from './AudioEngine';
+import { useTimelineStore } from './timelineStore';
 
 interface EngineActions {
   // Global Settings
@@ -16,6 +25,9 @@ interface EngineActions {
   loadProject: (project: any) => void;
   reorderEffect: (layerId: string, fromIndex: number, toIndex: number) => void;
   updateLayerGraph: (layerId: string, graph: LayerGraph) => void;
+  connectEdge: (layerId: string, edge: Omit<GraphEdge, 'id'> & { id?: string }) => void;
+  disconnectEdge: (layerId: string, edgeId: string) => void;
+  setAutoRouteEnabled: (layerId: string, enabled: boolean) => void;
   updateLayerSignals: (layerId: string, signals: Record<string, number>) => void;
   updateInputSettings: (layerId: string, portKey: string, updates: Partial<PortSettings>) => void;
   
@@ -58,6 +70,13 @@ export type StoreState = EngineState & EngineActions & {
   interLayerEdges: InterLayerEdge[];
   isGlobalPaused: boolean;
   globalResetSignal: number;
+  isRecording: boolean;
+  setIsRecording: (recording: boolean) => void;
+  masterBus: MasterBusState;
+  setMasterBus: (updates: Partial<MasterBusState>) => void;
+  toggleLayerSolo: (id: string) => void;
+  workspaceMode: 'patchbay' | 'timeline';
+  setWorkspaceMode: (mode: 'patchbay' | 'timeline') => void;
   projectName: string;
   authorName: string;
   isDirty: boolean;
@@ -97,6 +116,13 @@ export const useEngineStore = create<StoreState>((set) => ({
   canvasHeight: 1080,
   isGlobalPaused: false,
   globalResetSignal: 0,
+  isRecording: false,
+  masterBus: {
+    mode: 'auto-stack',
+    masterOpacity: 1.0,
+    blackout: false,
+  },
+  workspaceMode: 'patchbay',
   projectName: 'Untitled Project',
   authorName: 'User',
   isDirty: false,
@@ -165,9 +191,28 @@ export const useEngineStore = create<StoreState>((set) => ({
   setAuthorName: (name) => set({ authorName: name, isDirty: true }),
   setIsGlobalPaused: (paused) => set({ isGlobalPaused: paused }),
   triggerGlobalReset: () => set((state) => ({ globalResetSignal: state.globalResetSignal + 1 })),
+  setIsRecording: (recording) => set({ isRecording: recording }),
+  setMasterBus: (updates) =>
+    set((state) => ({
+      masterBus: { ...state.masterBus, ...updates },
+      isDirty: true,
+    })),
+  setWorkspaceMode: (mode) => set({ workspaceMode: mode }),
+  toggleLayerSolo: (id: string) =>
+    set((state) => {
+      const layer = state.layers[id];
+      if (!layer) return state;
+      return {
+        layers: {
+          ...state.layers,
+          [id]: { ...layer, solo: !layer.solo },
+        },
+        isDirty: true,
+      };
+    }),
 
   setResolution: (width: number, height: number) =>
-    set(() => ({ resolution: { width, height }, isDirty: true })),
+    set((state) => (state.isRecording ? state : { resolution: { width, height }, isDirty: true })),
   
   setGlobalAudioMuted: (muted: boolean) =>
     set(() => ({ globalAudioMuted: muted })),
@@ -242,10 +287,143 @@ export const useEngineStore = create<StoreState>((set) => ({
     }),
 
   updateLayerGraph: (layerId, graph) =>
-    set((state) => ({
-      layers: { ...state.layers, [layerId]: { ...state.layers[layerId], graph } },
-      isDirty: true
-    })),
+    set((state) => {
+      const layer = state.layers[layerId];
+      if (!layer) return {};
+      const pruned = pruneLayerGraph(layer, graph);
+      return {
+        layers: { ...state.layers, [layerId]: { ...layer, graph: pruned } },
+        isDirty: true
+      };
+    }),
+
+  connectEdge: (layerId, edgeInput) =>
+    set((state) => {
+      const layer = state.layers[layerId];
+      if (!layer) return {};
+      if (edgeInput.fromNodeId === edgeInput.toNodeId) return {};
+
+      const newEdge: GraphEdge = {
+        ...edgeInput,
+        id: edgeInput.id || `edge_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        isAuto: false,
+      };
+
+      const singleInput = isSingleInputPort(layer, newEdge.toNodeId, newEdge.toPort, newEdge.signalType);
+      const currentEdges = layer.graph?.edges ?? [];
+      // Remove ALL previous edges (both manual AND auto!) targeting this single-input port
+      const filteredEdges = currentEdges.filter(e => {
+        if (singleInput && e.toNodeId === newEdge.toNodeId && e.toPort === newEdge.toPort) {
+          return false;
+        }
+        if (
+          e.fromNodeId === newEdge.fromNodeId &&
+          e.fromPort === newEdge.fromPort &&
+          e.toNodeId === newEdge.toNodeId &&
+          e.toPort === newEdge.toPort
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      if (newEdge.signalType === 'video' || newEdge.signalType === 'text') {
+        const nodeTypeById = new Map<string, string>();
+        for (const n of getAllLayerNodes(layer)) {
+          nodeTypeById.set(n.id, n.type);
+        }
+        if (wouldCreateVideoCycle(filteredEdges, newEdge.fromNodeId, newEdge.toNodeId, nodeTypeById)) {
+          return {};
+        }
+      }
+
+      const targetPortKey = `${newEdge.toNodeId}.${newEdge.toPort}`;
+      const disconnectedPorts = (layer.graph?.disconnectedPorts ?? []).filter(p => p !== targetPortKey);
+      const manualOutputTarget =
+        newEdge.toNodeId === OUTPUT_ID ? newEdge.fromNodeId : layer.graph?.manualOutputTarget;
+
+      // Pure prune — NEVER auto-route or move any other cables!
+      const nextGraph = pruneLayerGraph(layer, {
+        ...layer.graph,
+        edges: [...filteredEdges, newEdge],
+        manualOutputTarget,
+        disconnectedPorts,
+      });
+
+      return {
+        layers: { ...state.layers, [layerId]: { ...layer, graph: nextGraph } },
+        isDirty: true,
+      };
+    }),
+
+  disconnectEdge: (layerId, edgeId) =>
+    set((state) => {
+      const layer = state.layers[layerId];
+      if (!layer) return {};
+      const currentEdges = layer.graph?.edges ?? [];
+      const removedEdge = currentEdges.find(e => e.id === edgeId);
+      if (!removedEdge) return {};
+
+      const remainingEdges = currentEdges.filter(e => e.id !== edgeId);
+      const disconnectedPorts = [...(layer.graph?.disconnectedPorts ?? [])];
+
+      // Only record explicit __output__ disconnection so adding new linear modules respects an unplugged output;
+      // NEVER auto-rewire disconnected cables into other ports or mixer channels!
+      if (removedEdge.toNodeId === OUTPUT_ID) {
+        const portKey = `${removedEdge.toNodeId}.${removedEdge.toPort}`;
+        if (!disconnectedPorts.includes(portKey)) {
+          disconnectedPorts.push(portKey);
+        }
+      }
+
+      const manualOutputTarget =
+        removedEdge.toNodeId === OUTPUT_ID ? undefined : layer.graph?.manualOutputTarget;
+
+      const nextGraph = pruneLayerGraph(layer, {
+        ...layer.graph,
+        edges: remainingEdges,
+        manualOutputTarget,
+        disconnectedPorts,
+      });
+
+      return {
+        layers: { ...state.layers, [layerId]: { ...layer, graph: nextGraph } },
+        isDirty: true,
+      };
+    }),
+
+  setAutoRouteEnabled: (layerId, enabled) =>
+    set((state) => {
+      const layer = state.layers[layerId];
+      if (!layer) return {};
+      const currentGraph = layer.graph ?? { edges: [], disconnectedPorts: [] };
+
+      if (!enabled) {
+        const frozenEdges = (currentGraph.edges ?? []).map(e => ({ ...e, isAuto: false }));
+        const outEdge = frozenEdges.find(e => e.toNodeId === OUTPUT_ID && e.toPort === 'composite_in');
+        const nextGraph = pruneLayerGraph(layer, {
+          ...currentGraph,
+          edges: frozenEdges,
+          manualOutputTarget: outEdge?.fromNodeId ?? currentGraph.manualOutputTarget,
+          disconnectedPorts: [],
+          autoRouteEnabled: false,
+        });
+        return {
+          layers: { ...state.layers, [layerId]: { ...layer, graph: nextGraph } },
+          isDirty: true,
+        };
+      }
+
+      // Turning Auto-Wire ON preserves all existing wires untouched; only future added modules will auto-wire
+      const nextGraph = pruneLayerGraph(layer, {
+        ...currentGraph,
+        autoRouteEnabled: true,
+      });
+      return {
+        layers: { ...state.layers, [layerId]: { ...layer, graph: nextGraph } },
+        isDirty: true,
+      };
+    }),
 
   updateLayerSignals: (layerId, signals) =>
     set((state) => ({
@@ -265,12 +443,39 @@ export const useEngineStore = create<StoreState>((set) => ({
     set((state) => {
       const layer = state.layers[layerId];
       if (!layer) return {};
-      const nextLayer = { ...layer, source };
-      const nextEdges = buildAutoEdges(nextLayer, layer.graph);
-      return { 
-        layers: { 
-          ...state.layers, 
-          [layerId]: { ...nextLayer, graph: { ...layer.graph, edges: nextEdges } } 
+      const isTypeChange = source.type !== layer.source?.type;
+      const isClearing = source.type === 'None';
+
+      let baseGraph: LayerGraph = layer.graph ?? { edges: [], disconnectedPorts: [] };
+      let nextInputSettings = layer.inputSettings;
+
+      // Wipe stale 'source.*' metadata when removing or replacing source type
+      if (isClearing || isTypeChange) {
+        baseGraph = {
+          ...baseGraph,
+          edges: (baseGraph.edges ?? []).filter(e => e.fromNodeId !== 'source' && e.toNodeId !== 'source'),
+          disconnectedPorts: (baseGraph.disconnectedPorts ?? []).filter(p => !p.startsWith('source.')),
+          manualOutputTarget: baseGraph.manualOutputTarget === 'source' ? undefined : baseGraph.manualOutputTarget,
+        };
+        if (nextInputSettings) {
+          const pruned: Record<string, PortSettings> = {};
+          for (const [k, v] of Object.entries(nextInputSettings)) {
+            if (!k.startsWith('source.')) pruned[k] = v;
+          }
+          nextInputSettings = pruned;
+        }
+      }
+
+      const nextLayer = { ...layer, source, inputSettings: nextInputSettings };
+      const nextGraph = isClearing
+        ? pruneLayerGraph(nextLayer, baseGraph)
+        : isTypeChange
+          ? autoWireNewNode(nextLayer, baseGraph, 'source')
+          : pruneLayerGraph(nextLayer, baseGraph);
+      return {
+        layers: {
+          ...state.layers,
+          [layerId]: { ...nextLayer, graph: nextGraph }
         },
         isDirty: true
       };
@@ -281,11 +486,13 @@ export const useEngineStore = create<StoreState>((set) => ({
       const layer = state.layers[layerId];
       if (!layer) return {};
       const nextLayer = { ...layer, effects: [...layer.effects, effect] };
-      const nextEdges = buildAutoEdges(nextLayer, layer.graph);
-      return { 
-        layers: { 
-          ...state.layers, 
-          [layerId]: { ...nextLayer, graph: { ...layer.graph, edges: nextEdges } } 
+      const nextGraph = effect.id
+        ? autoWireNewNode(nextLayer, layer.graph, effect.id)
+        : pruneLayerGraph(nextLayer, layer.graph);
+      return {
+        layers: {
+          ...state.layers,
+          [layerId]: { ...nextLayer, graph: nextGraph }
         },
         isDirty: true
       };
@@ -295,6 +502,17 @@ export const useEngineStore = create<StoreState>((set) => ({
     set((state) => {
       const layer = state.layers[layerId];
       if (!layer) return {};
+      const targetEffect = layer.effects.find(e => e.id === effectId);
+      if (targetEffect) {
+        const tl = useTimelineStore.getState();
+        for (const [key, val] of Object.entries(updates as Record<string, any>)) {
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            tl.recordOrOverrideEffectParam(layerId, effectId, key, val, {
+              label: `${targetEffect.type}.${key}`,
+            });
+          }
+        }
+      }
       const effects = layer.effects.map(e => e.id === effectId ? { ...e, ...updates } as AnyEffect : e);
       return { layers: { ...state.layers, [layerId]: { ...layer, effects } }, isDirty: true };
     }),
@@ -304,12 +522,26 @@ export const useEngineStore = create<StoreState>((set) => ({
       const layer = state.layers[layerId];
       if (!layer) return {};
       AudioEngine.getInstance().disconnectNode(effectId);
-      const nextLayer = { ...layer, effects: layer.effects.filter(e => e.id !== effectId) };
-      const nextEdges = buildAutoEdges(nextLayer, layer.graph);
-      return { 
-        layers: { 
-          ...state.layers, 
-          [layerId]: { ...nextLayer, graph: { ...layer.graph, edges: nextEdges } } 
+
+      let nextInputSettings = layer.inputSettings;
+      if (nextInputSettings) {
+        const pruned: Record<string, PortSettings> = {};
+        for (const [k, v] of Object.entries(nextInputSettings)) {
+          if (!k.startsWith(`${effectId}.`)) pruned[k] = v;
+        }
+        nextInputSettings = pruned;
+      }
+
+      const nextLayer = {
+        ...layer,
+        effects: layer.effects.filter(e => e.id !== effectId),
+        inputSettings: nextInputSettings,
+      };
+      const nextGraph = removeNodeFromGraph(layer, nextLayer, effectId);
+      return {
+        layers: {
+          ...state.layers,
+          [layerId]: { ...nextLayer, graph: nextGraph }
         },
         isDirty: true
       };
@@ -320,11 +552,11 @@ export const useEngineStore = create<StoreState>((set) => ({
       const layer = state.layers[layerId];
       if (!layer) return {};
       const nextLayer = { ...layer, modulators: { ...layer.modulators, [id]: mod } };
-      const nextEdges = buildAutoEdges(nextLayer, layer.graph);
-      return { 
-        layers: { 
-          ...state.layers, 
-          [layerId]: { ...nextLayer, graph: { ...layer.graph, edges: nextEdges } } 
+      const nextGraph = pruneLayerGraph(nextLayer, layer.graph);
+      return {
+        layers: {
+          ...state.layers,
+          [layerId]: { ...nextLayer, graph: nextGraph }
         },
         isDirty: true
       };
@@ -355,12 +587,22 @@ export const useEngineStore = create<StoreState>((set) => ({
       if (!layer) return {};
       const nextModulators = { ...layer.modulators };
       delete nextModulators[id];
-      const nextLayer = { ...layer, modulators: nextModulators };
-      const nextEdges = buildAutoEdges(nextLayer, layer.graph);
-      return { 
-        layers: { 
-          ...state.layers, 
-          [layerId]: { ...nextLayer, graph: { ...layer.graph, edges: nextEdges } } 
+
+      let nextInputSettings = layer.inputSettings;
+      if (nextInputSettings) {
+        const pruned: Record<string, PortSettings> = {};
+        for (const [k, v] of Object.entries(nextInputSettings)) {
+          if (!k.startsWith(`${id}.`)) pruned[k] = v;
+        }
+        nextInputSettings = pruned;
+      }
+
+      const nextLayer = { ...layer, modulators: nextModulators, inputSettings: nextInputSettings };
+      const nextGraph = removeNodeFromGraph(layer, nextLayer, id);
+      return {
+        layers: {
+          ...state.layers,
+          [layerId]: { ...nextLayer, graph: nextGraph }
         },
         isDirty: true
       };

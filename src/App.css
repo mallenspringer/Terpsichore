@@ -47,18 +47,64 @@ body, html {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 0;
   background: transparent;
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
 }
 
 .canvas-container canvas {
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: 100%;
-  aspect-ratio: auto;
+  display: block;
+  flex-shrink: 0;
+}
+
+.module-bay-resizer {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 7px;
+  cursor: ns-resize;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.module-bay-resizer::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 1px;
+  background: #222;
+  transition: background-color 0.15s ease, height 0.15s ease, top 0.15s ease;
+}
+
+.module-bay-resizer::after {
+  content: '';
+  width: 36px;
+  height: 3px;
+  border-radius: 2px;
+  background: #444;
+  transition: background-color 0.15s ease, width 0.15s ease;
+  z-index: 1;
+}
+
+.module-bay-resizer:hover::before,
+.module-bay-resizer.dragging::before {
+  top: 2px;
+  height: 2px;
+  background: #00e5ff;
+}
+
+.module-bay-resizer:hover::after,
+.module-bay-resizer.dragging::after {
+  width: 56px;
+  background: #00e5ff;
 }
 
 .device-rack {

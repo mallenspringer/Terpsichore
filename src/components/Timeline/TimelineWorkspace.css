@@ -1,0 +1,272 @@
+.tl-root {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: #0e0f12;
+  color: #ddd;
+  overflow: hidden;
+  user-select: none;
+  font-size: 11px;
+}
+
+.tl-toolbar {
+  height: 36px;
+  background: #15161b;
+  border-bottom: 1px solid #242630;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.tl-timecode {
+  font-family: monospace;
+  color: #00ffaa;
+  font-weight: 700;
+  font-size: 12px;
+  min-width: 78px;
+}
+
+.tl-btn {
+  background: #1c1e24;
+  color: #cbd5e1;
+  border: 1px solid #303440;
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.tl-btn:hover {
+  background: #272a34;
+  color: #fff;
+}
+
+.tl-btn.active-blue {
+  background: #1e3a5f;
+  color: #60a5fa;
+  border-color: #3b82f6;
+}
+
+.tl-btn.active-green {
+  background: #14532d;
+  color: #6ee7b7;
+  border-color: #22c55e;
+}
+
+.tl-btn.active-red {
+  background: #7f1d1d;
+  color: #fca5a5;
+  border-color: #ef4444;
+}
+
+.tl-btn.active-amber {
+  background: #92400e;
+  color: #fde68a;
+  border-color: #f59e0b;
+}
+
+.tl-divider {
+  width: 1px;
+  height: 18px;
+  background: #2a2d38;
+}
+
+.tl-num-input {
+  width: 50px;
+  background: #101116;
+  color: #ddd;
+  border: 1px solid #303440;
+  border-radius: 3px;
+  font-size: 10px;
+  padding: 2px 4px;
+  font-family: monospace;
+}
+
+.tl-body {
+  flex: 1;
+  display: flex;
+  overflow: auto;
+  position: relative;
+}
+
+.tl-headers-col {
+  width: 196px;
+  min-width: 196px;
+  background: #121318;
+  border-right: 1px solid #242630;
+  position: sticky;
+  left: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+}
+
+.tl-lanes-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.tl-ruler-corner {
+  height: 28px;
+  border-bottom: 1px solid #252834;
+  background: #15161c;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  font-size: 9.5px;
+  color: #6b7280;
+  font-family: monospace;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.tl-ruler {
+  height: 28px;
+  border-bottom: 1px solid #252834;
+  background: #15161c;
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  cursor: ew-resize;
+}
+
+.tl-audio-row-header,
+.tl-audio-row-lane {
+  height: 46px;
+  border-bottom: 1px solid #232630;
+  background: #11151d;
+}
+
+.tl-audio-row-header {
+  padding: 4px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+
+.tl-track-header {
+  min-height: 76px;
+  border-bottom: 1px solid #23252f;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  background: #14151a;
+  cursor: pointer;
+}
+
+.tl-track-header.active {
+  background: #171d29;
+  border-left: 2px solid #3b82f6;
+}
+
+.tl-track-lane {
+  min-height: 76px;
+  border-bottom: 1px solid #23252f;
+  position: relative;
+  background: #101116;
+  display: flex;
+  flex-direction: column;
+}
+
+.tl-track-lane.culled {
+  background: repeating-linear-gradient(
+    -45deg,
+    #111216,
+    #111216 6px,
+    #1a1714 6px,
+    #1a1714 12px
+  );
+}
+
+.tl-clip-strip {
+  height: 20px;
+  position: relative;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.tl-clip-block {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  background: rgba(59, 130, 246, 0.32);
+  border: 1px solid #3b82f6;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 9px;
+  color: #dbeafe;
+  overflow: hidden;
+}
+
+.tl-param-header {
+  height: 44px;
+  border-bottom: 1px solid #1e2029;
+  padding: 4px 8px 4px 18px;
+  background: #111217;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10px;
+}
+
+.tl-param-lane {
+  height: 44px;
+  border-bottom: 1px solid #1e2029;
+  background: #0d0e13;
+  position: relative;
+}
+
+.tl-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: #00ffaa;
+  pointer-events: none;
+  z-index: 14;
+  box-shadow: 0 0 6px rgba(0, 255, 170, 0.6);
+}
+
+.tl-hold-flag {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  background: #d97706;
+  color: #000;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 2px;
+  cursor: pointer;
+  z-index: 16;
+  white-space: nowrap;
+}
+
+.tl-hold-flag.disabled {
+  background: #4b5563;
+  color: #cbd5e1;
+}
+
+.tl-hold-line {
+  position: absolute;
+  top: 28px;
+  bottom: 0;
+  width: 1px;
+  border-left: 1px dashed rgba(245, 158, 11, 0.65);
+  pointer-events: none;
+  z-index: 11;
+}

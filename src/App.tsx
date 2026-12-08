@@ -3,6 +3,8 @@ import "./App.css";
 import { useEngineStore } from "./state/store";
 import { Renderer } from "./renderer/Renderer";
 import { Sidebar } from "./components/Sidebar";
+import { ConsoleSidebar } from "./components/Timeline/ConsoleSidebar";
+import { TimelineWorkspace } from "./components/Timeline/TimelineWorkspace";
 import { NodeGraph } from "./components/NodeGraph/NodeGraph";
 import { MidiMappingModal } from "./components/NodeGraph/MidiMappingModal";
 import { SensorConfigModal } from "./components/SensorModal/SensorConfigModal";
@@ -23,6 +25,8 @@ function App() {
   const updateLayer = useEngineStore(s => s.updateLayer);
   const globalAudioMuted = useEngineStore(s => s.globalAudioMuted);
   const setGlobalAudioMuted = useEngineStore(s => s.setGlobalAudioMuted);
+  const workspaceMode = useEngineStore(s => s.workspaceMode);
+  const setWorkspaceMode = useEngineStore(s => s.setWorkspaceMode);
 
   const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
@@ -30,6 +34,118 @@ function App() {
   const [isMidiModalOpen, setMidiModalOpen] = useState(false);
   const [isSensorModalOpen, setSensorModalOpen] = useState(false);
   const [isPopoutOpen, setPopoutOpen] = useState(false);
+
+  const DEFAULT_BAY_HEIGHT = 490;
+  const MIN_BAY_HEIGHT = 120;
+  const MIN_CANVAS_HEIGHT = 100;
+  const mainAreaRef = useRef<HTMLDivElement>(null);
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
+  const [canvasContainerSize, setCanvasContainerSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const bayDragRef = useRef<{ startY: number; startHeight: number } | null>(null);
+  const [isResizingBay, setIsResizingBay] = useState(false);
+  const [moduleBayHeight, setModuleBayHeight] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('terpsichore_module_bay_height');
+      const parsed = saved ? parseInt(saved, 10) : NaN;
+      if (!Number.isNaN(parsed) && parsed >= MIN_BAY_HEIGHT) return parsed;
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_BAY_HEIGHT;
+  });
+
+  const clampBayHeight = useCallback((h: number) => {
+    const mainH = mainAreaRef.current?.clientHeight ?? window.innerHeight;
+    const maxH = Math.max(MIN_BAY_HEIGHT, mainH - MIN_CANVAS_HEIGHT);
+    return Math.max(MIN_BAY_HEIGHT, Math.min(maxH, Math.round(h)));
+  }, []);
+
+  useEffect(() => {
+    const handleWindowResize = () => {
+      setModuleBayHeight(prev => clampBayHeight(prev));
+    };
+    window.addEventListener('resize', handleWindowResize);
+    return () => window.removeEventListener('resize', handleWindowResize);
+  }, [clampBayHeight]);
+
+  useEffect(() => {
+    const el = canvasContainerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      setCanvasContainerSize({ w: el.clientWidth, h: el.clientHeight });
+    };
+    updateSize();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateSize);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
+  const fittedCanvasStyle = useMemo(() => {
+    const aspect = Math.max(0.1, (resolution.width || 1280) / (resolution.height || 720));
+    const cw = canvasContainerSize.w;
+    const ch = canvasContainerSize.h;
+    if (cw <= 0 || ch <= 0) {
+      return {
+        maxWidth: '100%',
+        maxHeight: '100%',
+        objectFit: 'contain' as const,
+        boxShadow: '0 0 40px rgba(0,0,0,0.5)',
+        background: '#000'
+      };
+    }
+    let w = cw;
+    let h = w / aspect;
+    if (h > ch) {
+      h = ch;
+      w = h * aspect;
+    }
+    return {
+      width: `${Math.floor(w)}px`,
+      height: `${Math.floor(h)}px`,
+      boxShadow: '0 0 40px rgba(0,0,0,0.5)',
+      background: '#000'
+    };
+  }, [canvasContainerSize.w, canvasContainerSize.h, resolution.width, resolution.height]);
+
+  const handleBayResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    bayDragRef.current = { startY: e.clientY, startHeight: moduleBayHeight };
+    setIsResizingBay(true);
+  };
+
+  const handleBayResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!bayDragRef.current) return;
+    const dy = bayDragRef.current.startY - e.clientY;
+    const next = clampBayHeight(bayDragRef.current.startHeight + dy);
+    setModuleBayHeight(next);
+  };
+
+  const handleBayResizePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!bayDragRef.current) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    bayDragRef.current = null;
+    setIsResizingBay(false);
+    try {
+      localStorage.setItem('terpsichore_module_bay_height', String(moduleBayHeight));
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     const handleOpenSensor = () => setSensorModalOpen(true);
@@ -416,6 +532,54 @@ function App() {
           TERPSICH<span style={{ color: '#ff4444' }}>O</span><span style={{ color: '#88cc00' }}>R</span><span style={{ color: '#4444ff' }}>E</span>
           <span style={{ color: '#444', fontSize: '0.8em', marginLeft: 8 }}>v0.4.0</span>
         </div>
+
+        {/* Workspace Mode Switcher: Patchbay vs Timeline */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            background: '#191a20',
+            border: '1px solid #2c2f3a',
+            borderRadius: 5,
+            padding: 2,
+            marginLeft: 20,
+            gap: 2,
+          }}
+        >
+          <button
+            onClick={() => setWorkspaceMode('patchbay')}
+            style={{
+              background: workspaceMode === 'patchbay' ? '#2563eb' : 'transparent',
+              color: workspaceMode === 'patchbay' ? '#fff' : '#9ca3af',
+              border: 'none',
+              borderRadius: 3,
+              padding: '3px 10px',
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            🧩 Patchbay
+          </button>
+          <button
+            onClick={() => setWorkspaceMode('timeline')}
+            style={{
+              background: workspaceMode === 'timeline' ? '#2563eb' : 'transparent',
+              color: workspaceMode === 'timeline' ? '#fff' : '#9ca3af',
+              border: 'none',
+              borderRadius: 3,
+              padding: '3px 10px',
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            🎞 Timeline
+          </button>
+        </div>
+
         <div style={{ flex: 1 }} />
         <button
           onClick={handleTogglePopout}
@@ -448,26 +612,34 @@ function App() {
       </div>
 
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-        <Sidebar 
-          activeLayerId={activeLayerId} 
-          onSelectLayer={setActiveLayerId} 
-          onOpenMidiModal={() => setMidiModalOpen(true)}
-          onOpenSensorModal={() => setSensorModalOpen(true)}
-        />
+        {/* Keep Sidebar mounted when in Timeline mode so active Recorder sessions persist */}
+        <div style={{ display: workspaceMode === 'patchbay' ? 'flex' : 'none', height: '100%' }}>
+          <Sidebar 
+            activeLayerId={activeLayerId} 
+            onSelectLayer={setActiveLayerId} 
+            onOpenMidiModal={() => setMidiModalOpen(true)}
+            onOpenSensorModal={() => setSensorModalOpen(true)}
+            getCanvas={() => canvasRef.current}
+          />
+        </div>
+        {workspaceMode === 'timeline' && (
+          <ConsoleSidebar
+            activeLayerId={activeLayerId}
+            onSelectLayer={setActiveLayerId}
+          />
+        )}
 
-        <div className="main-area">
-          <div className="canvas-container" style={{ position: 'relative' }}>
+        <div className="main-area" ref={mainAreaRef}>
+          <div
+            ref={canvasContainerRef}
+            className="canvas-container"
+            style={{ position: 'relative' }}
+          >
             <canvas 
               ref={canvasRef} 
               width={resolution.width} 
               height={resolution.height} 
-              style={{ 
-                maxWidth: '95%', 
-                maxHeight: '95%', 
-                objectFit: 'contain', 
-                boxShadow: '0 0 40px rgba(0,0,0,0.5)',
-                background: '#000' // Ensure the actual canvas is black
-              }} 
+              style={fittedCanvasStyle} 
             />
             {isPopoutOpen && (
               <div style={{
@@ -493,35 +665,58 @@ function App() {
             )}
           </div>
 
-          <div style={{ height: 490, flexShrink: 0, background: '#111', borderTop: '1px solid #222', display: 'flex' }}>
-            <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
-              <NodeGraph 
-                layerId={activeLayerId}
-                layer={activeLayer}
-                videoProgress={videoProgress}
-                onSeek={handleSeek}
-                onSeekStart={(nodeId) => { 
-                  if (rendererRef.current && activeLayerId) {
-                    const key = nodeId === 'source' ? activeLayerId : nodeId;
-                    rendererRef.current.isSeeking[key] = true; 
-                  }
-                }}
-                onSeekEnd={(nodeId) => { 
-                  if (rendererRef.current && activeLayerId) {
-                    const key = nodeId === 'source' ? activeLayerId : nodeId;
-                    rendererRef.current.isSeeking[key] = false; 
-                  }
-                }}
-                cameras={cameras}
-                audioInputs={audioInputs}
-                onRefreshDevices={refreshDevices}
-                linkedScales={activeLayer?.linkedScales || {}}
-                setLinkedScales={(s) => {
-                  if (activeLayerId) updateLayer(activeLayerId, { linkedScales: s });
-                }}
+          <div style={{ height: moduleBayHeight, flexShrink: 0, background: '#111', borderTop: '1px solid #222', display: 'flex', position: 'relative' }}>
+            <div
+              className={`module-bay-resizer ${isResizingBay ? 'dragging' : ''}`}
+              onPointerDown={handleBayResizePointerDown}
+              onPointerMove={handleBayResizePointerMove}
+              onPointerUp={handleBayResizePointerUp}
+              onPointerCancel={handleBayResizePointerUp}
+              onDoubleClick={() => {
+                const reset = clampBayHeight(DEFAULT_BAY_HEIGHT);
+                setModuleBayHeight(reset);
+                try {
+                  localStorage.setItem('terpsichore_module_bay_height', String(reset));
+                } catch {
+                  // ignore
+                }
+              }}
+              title="Drag to resize module bay • Double-click to reset"
+            />
+            {workspaceMode === 'patchbay' ? (
+              <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+                <NodeGraph 
+                  layerId={activeLayerId}
+                  layer={activeLayer}
+                  videoProgress={videoProgress}
+                  onSeek={handleSeek}
+                  onSeekStart={(nodeId) => { 
+                    if (rendererRef.current && activeLayerId) {
+                      const key = nodeId === 'source' ? activeLayerId : nodeId;
+                      rendererRef.current.isSeeking[key] = true; 
+                    }
+                  }}
+                  onSeekEnd={(nodeId) => { 
+                    if (rendererRef.current && activeLayerId) {
+                      const key = nodeId === 'source' ? activeLayerId : nodeId;
+                      rendererRef.current.isSeeking[key] = false; 
+                    }
+                  }}
+                  cameras={cameras}
+                  audioInputs={audioInputs}
+                  onRefreshDevices={refreshDevices}
+                  linkedScales={activeLayer?.linkedScales || {}}
+                  setLinkedScales={(s) => {
+                    if (activeLayerId) updateLayer(activeLayerId, { linkedScales: s });
+                  }}
+                />
+              </div>
+            ) : (
+              <TimelineWorkspace
+                activeLayerId={activeLayerId}
+                onSelectLayer={setActiveLayerId}
               />
-
-            </div>
+            )}
           </div>
         </div>
       </div>

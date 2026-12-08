@@ -1,6 +1,7 @@
 // GlyphMapRenderer: Offscreen Font Atlas Generator and Grid Buffer Builder
 
 import { GlyphWrapMode } from '../state/types';
+import { stripRichText } from '../utils/richTextParser';
 
 export class GlyphMapRenderer {
   private static instance: GlyphMapRenderer;
@@ -129,7 +130,8 @@ export class GlyphMapRenderer {
     const buffer = new Uint32Array(8 * totalCells);
 
     for (let layerIdx = 0; layerIdx < 8; layerIdx++) {
-      const rawText = layerStrings[layerIdx] || ' ';
+      const stripped = stripRichText(layerStrings[layerIdx] || '', { stripBlackoutBrackets: true });
+      const rawText = stripped.length > 0 ? stripped : ' ';
       const layerOffset = layerIdx * totalCells;
 
       if (wrapMode === 'raw_char') {

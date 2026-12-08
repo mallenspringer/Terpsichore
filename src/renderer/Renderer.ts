@@ -1,8 +1,11 @@
 import { useEngineStore } from '../state/store';
+import { useTimelineStore } from '../state/timelineStore';
 import { MediaManager } from './MediaManager';
 import { SimulationPipeline } from './SimulationPipeline';
 import { ShapeGeneratorWGSL } from './shaders/ShapeGenerator';
 import { FullscreenQuadWGSL } from './shaders/FullscreenQuad';
+import { LayerCompositeWGSL, LAYER_BLEND_MODE_INDEX } from './shaders/LayerComposite';
+import { evaluateLayerVisibility } from '../utils/layerCulling';
 import { Transform2DWGSL } from './shaders/Transform2D';
 import { ColorAdjustWGSL } from './shaders/ColorAdjust';
 import { ColorRGBWGSL } from './shaders/ColorRGB';
@@ -87,7 +90,7 @@ import {
   NoiseVideoSource, ColorNoiseSource, InverterEffect, PixelProcessorEffect,
   PatternEffect, KaleidoscopeEffect, SampleAndHoldEffect, OscilloscopeEffect, SpectralSplitterEffect, WaterfallSpectrogramEffect,
   SpokenWordVisualizerEffect, PoetrySequencerEffect, BlackoutPoetryEffect,
-  LayerState, AnySource, ImageCueSource, TextCueSource, TextMakerEffect, LumaBandsEffect, ChromaBandsEffect, GlyphMapEffect, OutlineEffect, BadAnalogEffect, DataMoshEffect, FeedbackProEffect
+  LayerState, AnySource, GraphEdge, ImageCueSource, TextCueSource, TextMakerEffect, LumaBandsEffect, ChromaBandsEffect, GlyphMapEffect, OutlineEffect, BadAnalogEffect, DataMoshEffect, FeedbackProEffect
 } from '../state/types';
 
 export class Renderer {
@@ -97,8 +100,11 @@ export class Renderer {
   private format!: GPUTextureFormat;
 
   private masterFBO!: GPUTexture;
+  private masterCompositeFBO!: GPUTexture;
   private layerFBO_A!: GPUTexture;
   private layerFBO_B!: GPUTexture;
+  private layerCompositePipeline!: GPURenderPipeline;
+  private layerCompositeUniformBuffers: Map<string, GPUBuffer> = new Map();
 
   private prevFrameFBOs: Record<string, GPUTexture> = {};
   public mediaManager: MediaManager = new MediaManager();
@@ -353,6 +359,7 @@ export class Renderer {
 
   private setupRenderTargets() {
     if (this.masterFBO) this.masterFBO.destroy();
+    if (this.masterCompositeFBO) this.masterCompositeFBO.destroy();
     if (this.layerFBO_A) this.layerFBO_A.destroy();
     if (this.layerFBO_B) this.layerFBO_B.destroy();
     this.storageBuffers.forEach(b => b.destroy());
@@ -362,6 +369,7 @@ export class Renderer {
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC;
 
     this.masterFBO = this.device.createTexture({ size, format: this.format, usage });
+    this.masterCompositeFBO = this.device.createTexture({ size, format: this.format, usage });
     this.layerFBO_A = this.device.createTexture({ size, format: this.format, usage });
     this.layerFBO_B = this.device.createTexture({ size, format: this.format, usage });
 
@@ -523,6 +531,28 @@ export class Renderer {
         }),
         entryPoint: 'fs_main',
         targets: [{ format: this.format, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } } }],
+      },
+      primitive,
+    });
+
+    this.layerCompositePipeline = this.device.createRenderPipeline({
+      layout: this.device.createPipelineLayout({
+        bindGroupLayouts: [
+          this.device.createBindGroupLayout({
+            entries: [
+              { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+              { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+              { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+              { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+            ],
+          }),
+        ],
+      }),
+      vertex,
+      fragment: {
+        module: this.device.createShaderModule({ code: LayerCompositeWGSL }),
+        entryPoint: 'fs_main',
+        targets: [{ format: this.format }],
       },
       primitive,
     });
@@ -1222,6 +1252,12 @@ export class Renderer {
   private getEffectiveParam(layer: LayerState, nodeId: string, paramId: string, baseValue: number, _timeSec: number): number {
     let base = baseValue;
 
+    // Timeline Automation & Live Override (Read/Write DAW semantics)
+    const timelineVal = useTimelineStore.getState().resolveParamValue(layer.id, nodeId, paramId);
+    if (timelineVal !== null) {
+      base = timelineVal;
+    }
+
     let midiOverride = SignalDispatcher.getInstance().getMidiOverride(layer.id, nodeId, paramId);
     if (midiOverride === null && paramId.endsWith('_cv')) {
       const bare = paramId === 'scale_x_cv' ? 'scaleX' : (paramId === 'scale_y_cv' ? 'scaleY' : paramId.replace(/_cv$/, ''));
@@ -1281,6 +1317,14 @@ export class Renderer {
     return finalValue;
   }
 
+  private isNodeActiveInLayer(layer: LayerState, nodeId: string): boolean {
+    if (nodeId === 'source') return layer.source.type !== 'None';
+    if (nodeId === '__output__') return true;
+    if (layer.effects.some(e => e.id === nodeId)) return true;
+    if (layer.modulators && nodeId in layer.modulators) return true;
+    return false;
+  }
+
   private sortNodes(layer: LayerState): string[] {
     const nodes = [
       ...(layer.source.type !== 'None' ? ['source'] : []),
@@ -1288,17 +1332,19 @@ export class Renderer {
       ...Object.keys(layer.modulators || {}),
       '__output__'
     ];
+    const validNodeSet = new Set(nodes);
     const edges = layer.graph?.edges || [];
     const sorted: string[] = [];
     const visited = new Set<string>();
     const temp = new Set<string>();
 
     const visit = (id: string) => {
+      if (!validNodeSet.has(id)) return;
       if (temp.has(id)) return; // Cycle
       if (visited.has(id)) return;
       temp.add(id);
 
-      edges.filter(e => e.toNodeId === id).forEach(e => visit(e.fromNodeId));
+      edges.filter(e => e.toNodeId === id && validNodeSet.has(e.fromNodeId)).forEach(e => visit(e.fromNodeId));
 
       temp.delete(id);
       visited.add(id);
@@ -1309,22 +1355,34 @@ export class Renderer {
     return sorted;
   }
 
-  private getTextureForNode(nodeId: string, portId?: string): GPUTexture | null {
-    const key = portId && portId !== 'video_out' && portId !== 'video_out_0' ? `${nodeId}.${portId}` : nodeId;
+  private resolveTextureKey(nodeId: string, portId?: string, layerId?: string): string {
+    const scopedNode = (nodeId === 'source' && layerId) ? `${layerId}.source` : nodeId;
+    return portId && portId !== 'video_out' && portId !== 'video_out_0' ? `${scopedNode}.${portId}` : scopedNode;
+  }
+
+  private getTextureForNode(nodeId: string, portId?: string, layerId?: string): GPUTexture | null {
+    const key = this.resolveTextureKey(nodeId, portId, layerId);
     return this.nodeTextures.get(key) || null;
   }
 
   private getConnectedInputTexture(layer: LayerState, nodeId: string, portId: string): GPUTexture | null {
-    const edge = (layer.graph?.edges || []).find(e => e.toNodeId === nodeId && e.toPort === portId);
+    const matches = (layer.graph?.edges || []).filter(
+      e => e.toNodeId === nodeId && e.toPort === portId && this.isNodeActiveInLayer(layer, e.fromNodeId)
+    );
+    const edge = matches.find(e => !e.isAuto) || matches[0];
     if (edge) {
-      return this.getTextureForNode(edge.fromNodeId, edge.fromPort);
+      return this.getTextureForNode(edge.fromNodeId, edge.fromPort, layer.id);
     }
     return null;
   }
 
-  private ensureTexture(nodeId: string, portId?: string): GPUTexture {
-    const key = portId && portId !== 'video_out' && portId !== 'video_out_0' ? `${nodeId}.${portId}` : nodeId;
-    if (!this.nodeTextures.has(key)) {
+  private ensureTexture(nodeId: string, portId?: string, layerId?: string): GPUTexture {
+    const key = this.resolveTextureKey(nodeId, portId, layerId);
+    const existing = this.nodeTextures.get(key);
+    if (!existing || existing.width !== this.canvas.width || existing.height !== this.canvas.height) {
+      if (existing && existing !== this.blankTexture) {
+        existing.destroy();
+      }
       this.nodeTextures.set(key, this.device.createTexture({
         size: [this.canvas.width, this.canvas.height],
         format: this.format,
@@ -1332,6 +1390,144 @@ export class Renderer {
       }));
     }
     return this.nodeTextures.get(key)!;
+  }
+
+  private isScopedKeyActive(
+    key: string,
+    activeNodeIds: Set<string>,
+    activeSourceLayerIds: Set<string>,
+    layers: Record<string, LayerState>
+  ): boolean {
+    if (key === '__dummy__') return true;
+    const parts = key.split('.');
+    const p0 = parts[0];
+    if (p0 in layers) {
+      if (parts[1] === 'source') return activeSourceLayerIds.has(p0);
+      if (parts.length >= 2 && (parts[1].startsWith('effect_') || parts[1].startsWith('mod_'))) {
+        return activeNodeIds.has(parts[1]);
+      }
+      return true;
+    }
+    return activeNodeIds.has(p0);
+  }
+
+  private pruneInactiveResources(activeNodeIds: Set<string>, layers: Record<string, LayerState>) {
+    const activeSourceLayerIds = new Set<string>();
+    Object.entries(layers).forEach(([lid, layer]) => {
+      if (layer.source.type !== 'None') activeSourceLayerIds.add(lid);
+    });
+
+    const isKeyActive = (key: string) =>
+      this.isScopedKeyActive(key, activeNodeIds, activeSourceLayerIds, layers);
+
+    // 1. Prune node output textures (including removed effects & cleared layer sources)
+    for (const [key, tex] of this.nodeTextures.entries()) {
+      if (key === '__dummy__') continue;
+      if (!isKeyActive(key)) {
+        if (tex !== this.blankTexture) tex.destroy();
+        this.nodeTextures.delete(key);
+      }
+    }
+
+    // 2. Prune per-node / per-layer uniform buffers
+    for (const [key, buf] of this.uniformBuffers.entries()) {
+      if (!isKeyActive(key)) {
+        buf.destroy();
+        this.uniformBuffers.delete(key);
+      }
+    }
+
+    // 3. Prune uploaded image media textures
+    for (const key of Object.keys(this.mediaTextures)) {
+      const layer = layers[key];
+      const keep = layer
+        ? (layer.source.type === 'ImageFile' || layer.source.type === 'ImageLoader')
+        : activeNodeIds.has(key);
+      if (!keep) {
+        this.mediaTextures[key]?.destroy();
+        delete this.mediaTextures[key];
+      }
+    }
+
+    // 4. Prune layer-scoped composite buffers & prevFrameFBOs for deleted layers
+    for (const [lid, buf] of this.layerCompositeUniformBuffers.entries()) {
+      if (!(lid in layers)) {
+        buf.destroy();
+        this.layerCompositeUniformBuffers.delete(lid);
+      }
+    }
+    for (const lid of Object.keys(this.prevFrameFBOs)) {
+      if (!(lid in layers)) {
+        this.prevFrameFBOs[lid]?.destroy();
+        delete this.prevFrameFBOs[lid];
+      }
+    }
+
+    // 5. Prune feedback / datamosh / cue / text / blackout per-node caches
+    const pruneTexRecord = (rec: Record<string, GPUTexture>) => {
+      for (const k of Object.keys(rec)) {
+        if (!isKeyActive(k)) {
+          rec[k]?.destroy();
+          delete rec[k];
+        }
+      }
+    };
+    const pruneAnyRecord = (rec: Record<string, any>) => {
+      for (const k of Object.keys(rec)) {
+        if (!isKeyActive(k)) delete rec[k];
+      }
+    };
+
+    pruneTexRecord(this.cueTexturesCurrent);
+    pruneTexRecord(this.cueTexturesPrev);
+    pruneAnyRecord(this.cueLastBitmapCurrent);
+    pruneAnyRecord(this.cueLastBitmapPrev);
+    pruneTexRecord(this.textCueTextures);
+    pruneTexRecord(this.textMakerCurrGlyphTex);
+    pruneTexRecord(this.textMakerPrevGlyphTex);
+    pruneTexRecord(this.blackoutAtlasTex);
+    pruneTexRecord(this.dataMoshHistoryA);
+    pruneTexRecord(this.dataMoshHistoryB);
+    pruneTexRecord(this.dataMoshPrevInput);
+    pruneAnyRecord(this.dataMoshPingPong);
+    pruneAnyRecord(this.dataMoshInitialized);
+    pruneAnyRecord(this.dataMoshLastKeyframeTime);
+    pruneAnyRecord(this.dataMoshLastManualTrig);
+    pruneAnyRecord(this.dataMoshLastCVTrig);
+    pruneAnyRecord(this.dataMoshLastTime);
+    pruneAnyRecord(this.dataMoshBiasAccum);
+    pruneTexRecord(this.fpHistoryA);
+    pruneTexRecord(this.fpHistoryB);
+    pruneTexRecord(this.fpFrozenTex);
+    pruneAnyRecord(this.fpPingPong);
+    pruneAnyRecord(this.fpLastClear);
+    pruneAnyRecord(this.fpLastClearCV);
+    pruneAnyRecord(this.fpWasFrozen);
+    pruneAnyRecord(this.fpInitialized);
+
+    for (const k of this.textMakerRuntime.keys()) {
+      if (!isKeyActive(k)) this.textMakerRuntime.delete(k);
+    }
+    for (const k of this.blackoutWordRuntime.keys()) {
+      if (!isKeyActive(k)) this.blackoutWordRuntime.delete(k);
+    }
+
+    // 6. Prune analysis buffers for deleted effect nodes (skip while mapped/busy)
+    for (const [k, buf] of this.analysisReadbackBuffers.entries()) {
+      const nodeKey = k.split('.')[0];
+      if (nodeKey !== 'source' && !activeNodeIds.has(nodeKey) && !this.analysisBusy.has(k)) {
+        buf.destroy();
+        this.analysisReadbackBuffers.delete(k);
+        delete this.latestLumaValues[k];
+      }
+    }
+    for (const [k, buf] of this.analysisWeightBuffers.entries()) {
+      const nodeKey = k.split('.')[0];
+      if (nodeKey !== 'source' && !activeNodeIds.has(nodeKey)) {
+        buf.destroy();
+        this.analysisWeightBuffers.delete(k);
+      }
+    }
   }
 
   private getUniformBuffer(key: string, size: number): GPUBuffer {
@@ -1380,6 +1576,7 @@ export class Renderer {
 
     if (!state.isGlobalPaused) {
       this.accumulatedTimeSec += deltaSec;
+      useTimelineStore.getState().tickPlayback(deltaSec);
     }
     this.mediaManager.handlePause(state.isGlobalPaused);
 
@@ -1389,10 +1586,19 @@ export class Renderer {
     // --- SIGNAL ENGINE SYNC ---
     SignalDispatcher.getInstance().execute();
 
-    const orderedLayers = [...(state.layerOrder.length > 0 ? state.layerOrder : Object.keys(state.layers))]
-      .reverse()
-      .map(id => state.layers[id])
-      .filter(layer => layer && !layer.muted);
+    const tlState = useTimelineStore.getState();
+    const effectiveOpacities: Record<string, number> = {};
+    for (const [id, layer] of Object.entries(state.layers)) {
+      effectiveOpacities[id] = tlState.resolveLayerEffectiveOpacity(id, layer.opacity ?? 1);
+    }
+
+    const visibilityPlan = evaluateLayerVisibility(
+      state.layers,
+      state.layerOrder,
+      state.interLayerEdges,
+      effectiveOpacities
+    );
+    const orderedLayers = visibilityPlan.renderLayersBottomToTop;
 
     // --- RENDER & LOGIC PASS ---
     orderedLayers.forEach(layer => {
@@ -1433,6 +1639,31 @@ export class Renderer {
 
 
     this.mediaManager.cleanupInactive(activeNodeIds, state.layers);
+    this.pruneInactiveResources(activeNodeIds, state.layers);
+
+    // Ensure VideoFile / VideoURL / AudioFile media elements still initialize and report
+    // timeline metadata (duration, currentTime, loop flags) even when their layer is GPU-culled.
+    const renderedLayerIds = new Set(orderedLayers.map(l => l.id));
+    Object.entries(state.layers).forEach(([lid, layer]) => {
+      if (renderedLayerIds.has(lid)) return;
+      const isEditingActive = lid === state.activeLayerId;
+      if (['VideoFile', 'VideoURL', 'AudioFile'].includes(layer.source.type)) {
+        this.manageMediaSource(lid, {
+          ...layer.source,
+          _layerAudioMuted: layer.audioMuted || !isEditingActive,
+          ...(isEditingActive ? {} : { playState: 'pause' }),
+        } as any);
+      }
+      layer.effects.forEach(ef => {
+        if (ef.id && ['VideoFile', 'VideoURL', 'AudioFile'].includes(ef.type)) {
+          this.manageMediaSource(ef.id, {
+            ...ef,
+            _layerAudioMuted: layer.audioMuted || !isEditingActive,
+            ...(isEditingActive ? {} : { playState: 'pause' }),
+          } as any);
+        }
+      });
+    });
 
     const pendingReadbacks: { buf: GPUBuffer; key: string }[] = [];
 
@@ -1443,7 +1674,7 @@ export class Renderer {
         if (nodeId === '__output__') return;
 
         if (nodeId === 'source') {
-          const target = this.ensureTexture('source');
+          const target = this.ensureTexture('source', undefined, layer.id);
           const pass = commandEncoder.beginRenderPass({
             colorAttachments: [{ view: target.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }]
           });
@@ -1544,7 +1775,7 @@ export class Renderer {
           if (!effect) return;
 
           // Category A: Generators (Sources or Visualizers that don't REQUIRE an input texture)
-          if (['ShapeGenerator', 'VideoFile', 'VideoURL', 'WebcamCapture', 'NoiseSource', 'ColorNoise', 'ImageCue', 'TextCue', 'TextMaker', 'BlackoutPoetry', 'SpectralSplitter', 'Oscilloscope', 'WaterfallSpectrogram', 'SpokenWordVisualizer', 'ParticleCloud', 'GrassField', 'Arabesque'].includes(effect.type)) {
+          if (['ShapeGenerator', 'VideoFile', 'VideoURL', 'WebcamCapture', 'ImageFile', 'ImageLoader', 'NoiseSource', 'ColorNoise', 'ImageCue', 'TextCue', 'TextMaker', 'BlackoutPoetry', 'SpectralSplitter', 'Oscilloscope', 'WaterfallSpectrogram', 'SpokenWordVisualizer', 'ParticleCloud', 'GrassField', 'Arabesque'].includes(effect.type)) {
             const genTarget = this.ensureTexture(nodeId, 'video_out');
             if (effect.type === 'TextCue') {
               this.renderTextCueSource(layer, nodeId, genTarget, commandEncoder);
@@ -1587,11 +1818,20 @@ export class Renderer {
             }
           }
 
-          const incomingEdges = layer.graph?.edges.filter(e => e.toNodeId === nodeId && (e.signalType === 'video' || e.toPort === 'sig_in')) || [];
-          const primaryEdge = incomingEdges.find(e => e.toPort === 'video_in' || e.toPort === 'sig_in') 
-            || incomingEdges.find(e => e.toPort !== 'map_in' && e.toPort !== 'uv_distort_in') 
+          const incomingEdges = (layer.graph?.edges || []).filter(e =>
+            e.toNodeId === nodeId &&
+            (e.signalType === 'video' || e.toPort === 'sig_in') &&
+            this.isNodeActiveInLayer(layer, e.fromNodeId)
+          );
+          const pickEdge = (pred: (e: GraphEdge) => boolean) =>
+            incomingEdges.find(e => !e.isAuto && pred(e)) || incomingEdges.find(pred);
+          const primaryEdge = pickEdge(e => e.toPort === 'video_in' || e.toPort === 'sig_in')
+            || pickEdge(e => e.toPort !== 'map_in' && e.toPort !== 'uv_distort_in')
+            || incomingEdges.find(e => !e.isAuto)
             || incomingEdges[0];
-          let inputTex = primaryEdge ? this.getTextureForNode(primaryEdge.fromNodeId, primaryEdge.fromPort) : this.nodeTextures.get('__dummy__');
+          let inputTex = primaryEdge
+            ? this.getTextureForNode(primaryEdge.fromNodeId, primaryEdge.fromPort, layer.id)
+            : this.nodeTextures.get('__dummy__');
 
           // Fallback to dummy if still null for any reason
           if (!inputTex) inputTex = this.nodeTextures.get('__dummy__')!;
@@ -3527,14 +3767,62 @@ export class Renderer {
         }
       });
 
-      const outEdges = (layer.graph?.edges || []).filter(e => e.toNodeId === '__output__' && (e.signalType === 'video' || e.signalType === 'generic'));
-      if (outEdges.length > 0) {
-        const lastTex = this.getTextureForNode(outEdges[0].fromNodeId, outEdges[0].fromPort);
+      const outEdges = (layer.graph?.edges || []).filter(e =>
+        e.toNodeId === '__output__' &&
+        (e.signalType === 'video' || e.signalType === 'generic') &&
+        this.isNodeActiveInLayer(layer, e.fromNodeId)
+      );
+      const selectedOutEdge = outEdges.find(e => !e.isAuto) || outEdges[0];
+      if (selectedOutEdge) {
+        const lastTex = this.getTextureForNode(selectedOutEdge.fromNodeId, selectedOutEdge.fromPort, layer.id);
         if (lastTex) {
           commandEncoder.copyTextureToTexture({ texture: lastTex }, { texture: this.getPrevFrameFBO(layer.id) }, [this.canvas.width, this.canvas.height, 1]);
-          const pass = commandEncoder.beginRenderPass({ colorAttachments: [{ view: this.masterFBO.createView(), loadOp: 'load', storeOp: 'store' }] });
-          const bg = this.device.createBindGroup({ layout: this.blitPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: lastTex.createView() }, { binding: 1, resource: this.sampler }] });
-          pass.setPipeline(this.blitPipeline); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
+          const layerVis = visibilityPlan.byId[layer.id];
+          const masterBlackout = Boolean(state.masterBus?.blackout);
+          const masterOpacity = state.masterBus?.masterOpacity ?? 1.0;
+          const compositeOpacity = masterBlackout ? 0 : (layerVis?.effectiveOpacity ?? layer.opacity ?? 1.0) * masterOpacity;
+
+          if (layerVis?.shouldComposite && compositeOpacity > 0.0001) {
+            let compBuf = this.layerCompositeUniformBuffers.get(layer.id);
+            if (!compBuf) {
+              compBuf = this.device.createBuffer({
+                size: 16,
+                usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+              });
+              this.layerCompositeUniformBuffers.set(layer.id, compBuf);
+            }
+            const uniformData = new ArrayBuffer(16);
+            new Float32Array(uniformData, 0, 1)[0] = compositeOpacity;
+            new Uint32Array(uniformData, 4, 1)[0] = LAYER_BLEND_MODE_INDEX[layer.blendMode || 'normal'] ?? 0;
+            this.device.queue.writeBuffer(compBuf, 0, uniformData);
+
+            const pass = commandEncoder.beginRenderPass({
+              colorAttachments: [{
+                view: this.masterCompositeFBO.createView(),
+                clearValue: { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+                loadOp: 'clear',
+                storeOp: 'store',
+              }],
+            });
+            const bg = this.device.createBindGroup({
+              layout: this.layerCompositePipeline.getBindGroupLayout(0),
+              entries: [
+                { binding: 0, resource: { buffer: compBuf } },
+                { binding: 1, resource: this.masterFBO.createView() },
+                { binding: 2, resource: lastTex.createView() },
+                { binding: 3, resource: this.sampler },
+              ],
+            });
+            pass.setPipeline(this.layerCompositePipeline);
+            pass.setBindGroup(0, bg);
+            pass.draw(3);
+            pass.end();
+
+            // Ping-pong swap so masterFBO always holds the latest composite
+            const prevMaster = this.masterFBO;
+            this.masterFBO = this.masterCompositeFBO;
+            this.masterCompositeFBO = prevMaster;
+          }
         }
       }
 
@@ -3557,7 +3845,8 @@ export class Renderer {
       });
 
       vToMEdges.forEach(edge => {
-        const srcTex = this.getTextureForNode(edge.fromNodeId, edge.fromPort);
+        if (!this.isNodeActiveInLayer(layer, edge.fromNodeId)) return;
+        const srcTex = this.getTextureForNode(edge.fromNodeId, edge.fromPort, layer.id);
         const analysisKey = `${edge.fromNodeId}.${edge.fromPort}`;
 
         // Skip if buffer is currently being mapped by CPU
@@ -3790,15 +4079,17 @@ export class Renderer {
 
   private renderVideoEffect(layer: LayerState, nodeId: string, source: AnySource, target: GPUTexture, commandEncoder: GPUCommandEncoder) {
     const media = this.manageMediaSource(nodeId, { ...source, _layerAudioMuted: layer.audioMuted } as any);
-    if (!media) return;
-
-    const width = (media as any).videoWidth || (media as any).width || 0;
-    const height = (media as any).videoHeight || (media as any).height || 0;
-    if (width <= 0 || height <= 0) return;
+    const width = media ? ((media as any).videoWidth || (media as any).width || 0) : 0;
+    const height = media ? ((media as any).videoHeight || (media as any).height || 0) : 0;
 
     const pass = commandEncoder.beginRenderPass({
       colorAttachments: [{ view: target.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }]
     });
+
+    if (!media || width <= 0 || height <= 0) {
+      pass.end();
+      return;
+    }
 
     const uniformBuffer = this.getUniformBuffer(`${layer.id}.${nodeId}.media_uniforms`, 16);
     const fitMap: Record<string, number> = { cover: 0, contain: 1, fill: 2 };
@@ -3985,7 +4276,13 @@ export class Renderer {
     const texKey = `${layer.id}.${nodeId}`;
     const w = Math.max(64, this.canvas.width || 1280);
     const h = Math.max(64, this.canvas.height || 720);
-    const { canvas: textCanvas, dirty } = TextCueRenderer.getInstance().renderToCanvas(texKey, activeText || '', w, h);
+    const { canvas: textCanvas, dirty } = TextCueRenderer.getInstance().renderToCanvas(
+      texKey,
+      activeText || '',
+      w,
+      h,
+      src.parseMarkdown !== false
+    );
 
     let gpuTex = this.textCueTextures[texKey];
     let needsUpload = dirty;
@@ -4193,13 +4490,15 @@ export class Renderer {
     const w = Math.max(64, this.canvas.width || 1280);
     const h = Math.max(64, this.canvas.height || 720);
 
+    const parseMarkdown = (ef.parseMarkdown !== false) && (extSource?.parseMarkdown !== false);
     const currGlyph = TextMakerRenderer.getInstance().renderGlyphMask(
       `${texKey}.curr`,
       rt.currentText,
       ef,
       w,
       h,
-      transitionProgress
+      transitionProgress,
+      parseMarkdown
     );
     const prevGlyph = TextMakerRenderer.getInstance().renderGlyphMask(
       `${texKey}.prev`,
@@ -4207,7 +4506,8 @@ export class Renderer {
       ef,
       w,
       h,
-      1.0
+      1.0,
+      parseMarkdown
     );
 
     let currGpuTex = this.textMakerCurrGlyphTex[texKey];
@@ -4287,7 +4587,7 @@ export class Renderer {
     s1[7] = modColorCv;
 
     // params2: [headerOverrideEnabled, headerSplitV, startV, lineStepV]
-    s1[8] = ef.headerOverrideEnabled ? 1.0 : 0.0;
+    s1[8] = (ef.headerOverrideEnabled || currGlyph.metrics.hasTopHeading) ? 1.0 : 0.0;
     s1[9] = currGlyph.metrics.headerSplitV;
     s1[10] = currGlyph.metrics.startV;
     s1[11] = currGlyph.metrics.lineStepV;
@@ -4313,10 +4613,15 @@ export class Renderer {
     s1[26] = pal ? 1.0 : 0.0;
     s1[27] = pal ? pal.count : 0.0;
 
-    // palMeta: [palInterpolation, lineCount, 0, 0]
-    s1[28] = pal ? pal.interpolation : 0.0;
+    // palMeta: [palInterpolation, lineCount, paletteReverse, 0]
+    const interpOverrideMap: Record<string, number> = { linear: 0, step: 1, smooth: 2 };
+    const effectiveInterp =
+      ef.paletteInterpOverride && ef.paletteInterpOverride !== 'auto'
+        ? (interpOverrideMap[ef.paletteInterpOverride] ?? 0)
+        : (pal ? pal.interpolation : 0.0);
+    s1[28] = effectiveInterp;
     s1[29] = currGlyph.metrics.lineCount;
-    s1[30] = 0.0;
+    s1[30] = ef.paletteReverse ? 1.0 : 0.0;
     s1[31] = 0.0;
 
     s1.set(ef.textColor || [1, 1, 1, 1], 32);
@@ -4328,10 +4633,9 @@ export class Renderer {
     const effectiveGlow = ef.glowMatchTextColor ? (ef.textColor || [1, 1, 1, 1]) : (ef.glowColor || [0.2, 0.7, 1, 1]);
     s1.set(effectiveGlow, 56);
 
-    // Wait: we need 8 palColors (32 floats) + 2 palPositions (8 floats) -> total 60 + 40 = 100 floats (400 bytes)!
-    // Let's allocate 400 bytes (100 floats) for Stage1Uniforms!
+    // 60 base floats + 32 palColors + 8 palPositions + 4 cycleParams = 104 floats (416 bytes)
     const stage1FullBuf = this.getUniformBuffer(`${texKey}.stage1_full_uniforms`, 416);
-    const s1Full = new Float32Array(100);
+    const s1Full = new Float32Array(104);
     s1Full.set(s1.subarray(0, 60), 0);
 
     if (pal) {
@@ -4345,6 +4649,26 @@ export class Renderer {
         s1Full[92 + i] = pal.positions[i];
       }
     }
+
+    const cyclePatternMap: Record<string, number> = {
+      uniform: 0,
+      vertical_up: 1,
+      vertical_down: 2,
+      horizontal_lr: 3,
+      horizontal_rl: 4,
+      per_line: 5,
+      diagonal: 6
+    };
+    const cycleBlendMap: Record<string, number> = {
+      smooth: 0,
+      step: 1,
+      ping_pong: 2
+    };
+    // cycleParams: [cyclePattern, cycleBlend, cycleSpread, paletteOffset]
+    s1Full[100] = cyclePatternMap[ef.colorCyclePattern ?? 'uniform'] ?? 0;
+    s1Full[101] = cycleBlendMap[ef.colorCycleBlend ?? 'smooth'] ?? 0;
+    s1Full[102] = ef.colorCycleSpread ?? 0.35;
+    s1Full[103] = ef.paletteOffset ?? 0.0;
 
     this.device.queue.writeBuffer(stage1FullBuf, 0, s1Full);
 
@@ -4403,8 +4727,7 @@ export class Renderer {
     const modPosX = snapX + this.getEffectiveParam(layer, nodeId, 'pos_x_cv', ef.posX ?? 0.0, timeSec);
     const modPosY = snapY + this.getEffectiveParam(layer, nodeId, 'pos_y_cv', ef.posY ?? 0.0, timeSec);
 
-    const videoInEdge = layer.graph?.edges.find(e => e.toNodeId === nodeId && e.toPort === 'video_in');
-    const videoInTex = videoInEdge ? this.getTextureForNode(videoInEdge.fromNodeId, videoInEdge.fromPort) : null;
+    const videoInTex = this.getConnectedInputTexture(layer, nodeId, 'video_in');
 
     // layoutParams: [layoutMode, posX, posY, scrollOffset]
     s2[0] = layoutMap[ef.layoutMode ?? 'page'] ?? 0;
@@ -5721,8 +6044,7 @@ export class Renderer {
     // Pass 2: Fullscreen style bloom / paper grain / video_in composite + MRT matte_out
     const matteTex = this.ensureTexture(nodeId, 'matte_out');
     const pal = this.getConnectedPalette(layer, nodeId, 'palette_in');
-    const videoInEdge = layer.graph?.edges.find(e => e.toNodeId === nodeId && e.toPort === 'video_in');
-    const videoInTex = videoInEdge ? this.getTextureForNode(videoInEdge.fromNodeId, videoInEdge.fromPort) : null;
+    const videoInTex = this.getConnectedInputTexture(layer, nodeId, 'video_in');
 
     const compBuf = this.getUniformBuffer(`${texKey}.blackout_comp_u`, 288);
     const cu = new Float32Array(68);

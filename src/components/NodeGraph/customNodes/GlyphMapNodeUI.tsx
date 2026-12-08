@@ -200,7 +200,11 @@ export const GlyphMapNodeUI: React.FC<GlyphMapNodeUIProps> = ({
           <button
             type="button"
             className="gm-btn studio-btn"
-            onClick={() => setShowStudio(true)}
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => {
+              e.stopPropagation();
+              setShowStudio(true);
+            }}
             title="Open Glyph Studio Pop-out Modal"
           >
             🎛️ Studio

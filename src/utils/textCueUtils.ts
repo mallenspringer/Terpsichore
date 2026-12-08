@@ -4,14 +4,48 @@ export const MAX_TEXT_BANKS = 24;
 export const MAX_CARDS_PER_BANK = 64;
 
 /**
- * Splits raw .txt content into up to `maxCards` non-empty card strings.
- * - If the file contains blank-line-separated paragraphs (\r?\n\s*\r?\n), splits by paragraph.
- * - Otherwise, if the file has multiple non-empty lines, splits line-by-line.
- * - Otherwise returns a single card with the trimmed text.
+ * Strips leading YAML frontmatter (`---\n...\n---`) from Markdown files if present.
  */
-export function parseTxtContentToStrings(rawText: string, maxCards: number = MAX_CARDS_PER_BANK): string[] {
-  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+export function stripYamlFrontmatter(rawText: string): string {
+  const normalized = (rawText || '').replace(/\r\n?/g, '\n');
+  const match = normalized.match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
+  if (!match) return normalized;
+  // Verify the block looks like YAML metadata (contains at least one `key: value` line)
+  if (/^[ \t]*[A-Za-z0-9_-]+[ \t]*:/m.test(match[1])) {
+    return normalized.slice(match[0].length);
+  }
+  return normalized;
+}
+
+/**
+ * Splits raw `.txt` or `.md` content into up to `maxCards` non-empty card strings.
+ * - For Markdown (or any file with horizontal-rule `---` card dividers):
+ *   1. Strips leading YAML frontmatter if present.
+ *   2. If explicit `---` lines exist, splits cards on `---` (preserving multi-stanza blank lines inside each card).
+ * - Otherwise:
+ *   - If the file contains blank-line-separated paragraphs (\n\s*\n), splits by paragraph.
+ *   - Otherwise, if the file has multiple non-empty lines, splits line-by-line.
+ *   - Otherwise returns a single card with the trimmed text.
+ */
+export function parseDocumentContentToStrings(
+  rawText: string,
+  opts: { isMarkdown?: boolean; maxCards?: number } = {}
+): string[] {
+  const maxCards = opts.maxCards ?? MAX_CARDS_PER_BANK;
+  const cleaned = opts.isMarkdown ? stripYamlFrontmatter(rawText) : (rawText || '').replace(/\r\n?/g, '\n');
+  const normalized = cleaned.trim();
   if (!normalized) return [];
+
+  // Check for explicit Markdown horizontal-rule card dividers (`---` alone on a line)
+  if (/^[ \t]*-{3,}[ \t]*$/m.test(normalized)) {
+    const sections = normalized
+      .split(/^[ \t]*-{3,}[ \t]*$/m)
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (sections.length > 0) {
+      return sections.slice(0, maxCards);
+    }
+  }
 
   // Check if there are paragraph breaks (two or more newlines)
   const paragraphs = normalized
@@ -34,6 +68,46 @@ export function parseTxtContentToStrings(rawText: string, maxCards: number = MAX
   }
 
   return [normalized];
+}
+
+/**
+ * Backwards-compatible `.txt` card splitter (also handles `---` dividers if present).
+ */
+export function parseTxtContentToStrings(rawText: string, maxCards: number = MAX_CARDS_PER_BANK): string[] {
+  return parseDocumentContentToStrings(rawText, { isMarkdown: false, maxCards });
+}
+
+/**
+ * Splits a multi-section `.md` anthology into banks using top-level `# Heading` lines.
+ * Each bank receives the heading as Card 1 (or combined with its section) and splits
+ * remaining cards via `parseDocumentContentToStrings`.
+ */
+export function parseMarkdownToBanks(
+  rawText: string,
+  maxBanks: number = MAX_TEXT_BANKS,
+  maxCardsPerBank: number = MAX_CARDS_PER_BANK
+): { name: string; cards: string[] }[] {
+  const cleaned = stripYamlFrontmatter(rawText).trim();
+  if (!cleaned) return [];
+
+  // Split right before each top-level `# Heading` line
+  const parts = cleaned
+    .split(/(?=^[ \t]*#[ \t]+.+)/m)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  const banks: { name: string; cards: string[] }[] = [];
+  for (const part of parts) {
+    if (banks.length >= maxBanks) break;
+    const firstLine = part.split('\n')[0] || '';
+    const headingMatch = firstLine.match(/^[ \t]*#[ \t]+(.+)$/);
+    const name = headingMatch ? headingMatch[1].trim().slice(0, 32) : `Bank ${banks.length + 1}`;
+    const cards = parseDocumentContentToStrings(part, { isMarkdown: true, maxCards: maxCardsPerBank });
+    if (cards.length > 0) {
+      banks.push({ name, cards });
+    }
+  }
+  return banks;
 }
 
 export function createTextCueCards(texts: string[], existingCount: number = 0, maxCards: number = MAX_CARDS_PER_BANK): TextCueCard[] {
