@@ -377,6 +377,33 @@ export const ALL_MODULES: ModuleEntry[] = [
     tags: ['outline', 'edge', 'contour', 'focus', 'peaking', 'manga', 'ink', 'neon', 'analog', 'differentiator', 'sobel', 'effect']
   },
   {
+    id: 'RasterSynth',
+    glyph: '📡',
+    label: 'Raster Synth',
+    tooltip: 'Analog Composite Video Synthesizer, Sync Manipulator, Dual VCOs & NTSC/PAL Colorizer',
+    category: 'Effects',
+    moduleType: 'effect:RasterSynth',
+    tags: ['raster', 'composite', 'ntsc', 'pal', 'sync', 'vco', 'oscillator', 'wavefolder', 'colorburst', 'analog', 'synth', 'pattern', 'generator', 'effect']
+  },
+  {
+    id: 'TubeYoke',
+    glyph: '🧲',
+    label: 'Tube Yoke',
+    tooltip: 'CRT Deflection Yoke, 3D Rutt-Etra Scan Processor, Audio Wobbulator & Magnetic Purity',
+    category: 'Effects',
+    moduleType: 'effect:TubeYoke',
+    tags: ['crt', 'yoke', 'magnet', 'rutt', 'etra', 'scan', 'deflection', 'wobbulator', 'degauss', 'purity', 'vector', 'lissajous', 'analog', 'effect']
+  },
+  {
+    id: 'CircuitBend',
+    glyph: '⚡',
+    label: 'Circuit Bend',
+    tooltip: 'Dirty Video Mixer, Voltage Starve, Analog Enhancer Overdrive & Glitch Bend Switches',
+    category: 'Effects',
+    moduleType: 'effect:CircuitBend',
+    tags: ['circuit', 'bend', 'dirty', 'mixer', 'glitch', 'starve', 'voltage', 'enhancer', 'overdrive', 'smear', 'analog', 'effect']
+  },
+  {
     id: 'BadAnalog',
     glyph: '📺',
     label: 'Bad Analog',

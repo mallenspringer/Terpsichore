@@ -6,6 +6,7 @@ struct BadAnalogUniforms {
   params3: vec4<f32>,     // [chromaBleed, jitter, vhsTracking, headSwitching]
   params4: vec4<f32>,     // [humBar, humBarSpeed, noiseSnow, lumaSag]
   params5: vec4<f32>,     // [vectorGlow, vectorIntensity, glitchTrig, 0.0]
+  params6: vec4<f32>,     // [persistence, interlaceBob, rfGhost, fieldParity]
 };
 
 struct StageOutput {
@@ -17,6 +18,7 @@ struct StageOutput {
 @group(0) @binding(1) var inTex: texture_2d<f32>;
 @group(0) @binding(2) var maskTex: texture_2d<f32>;
 @group(0) @binding(3) var smp: sampler;
+@group(0) @binding(4) var prevTex: texture_2d<f32>;
 
 fn hash12(p: vec2<f32>) -> f32 {
   var p3 = fract(vec3<f32>(p.xyx) * 0.1031);
@@ -41,14 +43,14 @@ fn calcVignette(uv: vec2<f32>, amount: f32) -> f32 {
 fn sampleChromaBleed(uv: vec2<f32>, bleed: f32) -> vec4<f32> {
   let base = textureSampleLevel(inTex, smp, uv, 0.0);
   if (bleed < 0.001) { return base; }
-  let bDist = bleed * 0.016;
-  let sL1 = textureSampleLevel(inTex, smp, uv - vec2<f32>(bDist * 1.0, 0.0), 0.0);
+  let bDist = bleed * 0.018;
+  let sL1 = textureSampleLevel(inTex, smp, uv - vec2<f32>(bDist, 0.0), 0.0);
   let sL2 = textureSampleLevel(inTex, smp, uv - vec2<f32>(bDist * 2.0, 0.0), 0.0);
-  let sR1 = textureSampleLevel(inTex, smp, uv + vec2<f32>(bDist * 0.7, 0.0), 0.0);
+  let sR1 = textureSampleLevel(inTex, smp, uv + vec2<f32>(bDist * 0.6, 0.0), 0.0);
 
-  let rSmear = base.r * 0.50 + sL1.r * 0.35 + sL2.r * 0.15;
-  let bSmear = base.b * 0.50 + sR1.b * 0.35 + sL1.b * 0.15;
-  let aSmear = max(base.a, (sL1.a * 0.5 + sL2.a * 0.25) * bleed);
+  let rSmear = base.r * 0.55 + sL1.r * 0.30 + sL2.r * 0.15;
+  let bSmear = base.b * 0.55 + sR1.b * 0.30 + sL1.b * 0.15;
+  let aSmear = max(base.a, (sL1.a * 0.45 + sL2.a * 0.20 + sR1.a * 0.25) * clamp(bleed, 0.0, 1.5));
   return vec4<f32>(rSmear, base.g, bSmear, aSmear);
 }
 
@@ -83,6 +85,11 @@ fn fs_main(@location(0) uv: vec2<f32>) -> StageOutput {
   let vectorIntensity = u.params5.y;
   let glitchTrig = u.params5.z;
 
+  let persistence = clamp(u.params6.x, 0.0, 0.95);
+  let interlaceBob = clamp(u.params6.y, 0.0, 1.0);
+  let rfGhost = clamp(u.params6.z, 0.0, 1.0);
+  let fieldParity = u.params6.w;
+
   // Preserve pristine sample for Upstream Bounded alpha gating and mask evaluation
   let origSample = textureSampleLevel(inTex, smp, uv, 0.0);
   var maskWeight = 1.0;
@@ -95,6 +102,11 @@ fn fs_main(@location(0) uv: vec2<f32>) -> StageOutput {
   var workUV = uv;
   if (processTarget == 0) {
     workUV = applyCurvature(uv, curvature);
+  }
+
+  // 1b. 480i Interlaced Field Bob
+  if (interlaceBob > 0.001) {
+    workUV.y += (fieldParity - 0.5) * (1.2 / scanlineCount) * interlaceBob;
   }
 
   // 2. VHS Head-Switching Noise Band (bottom 4..8 lines)
@@ -142,6 +154,18 @@ fn fs_main(@location(0) uv: vec2<f32>) -> StageOutput {
 
   // 6. Sample with Chroma Bleed
   var col = sampleChromaBleed(workUV, chromaBleed);
+
+  // 6b. RF Antenna Multipath Ghosting (rightward echo reflections)
+  if (rfGhost > 0.001) {
+    let g1 = textureSampleLevel(inTex, smp, vec2<f32>(clamp(workUV.x - 0.022, 0.0, 1.0), workUV.y), 0.0).rgb;
+    let g2 = textureSampleLevel(inTex, smp, vec2<f32>(clamp(workUV.x - 0.048, 0.0, 1.0), workUV.y), 0.0).rgb;
+    let ghostTint1 = vec3<f32>(g1.r * 0.9, g1.g * 1.05, g1.b * 0.95);
+    let ghostTint2 = vec3<f32>(g2.r * 1.05, g2.g * 0.9, g2.b * 1.0);
+    col = vec4<f32>(
+      clamp(col.rgb + (ghostTint1 * 0.28 - col.rgb * 0.12 + ghostTint2 * 0.14) * rfGhost, vec3<f32>(0.0), vec3<f32>(1.0)),
+      col.a
+    );
+  }
 
   // 7. 60Hz / 50Hz AC Ground Hum Bar (Additive Pedestal & Contrast Ripple)
   if (humBar > 0.001) {
@@ -231,16 +255,17 @@ fn fs_main(@location(0) uv: vec2<f32>) -> StageOutput {
   // 11. Dual-Target Processing (Canvas vs Upstream Bounded)
   var out: StageOutput;
   if (processTarget == 1) {
-    // Upstream Bounded Mode: effect MUST stop at the bounds of the upstream shape!
-    let objAlpha = origSample.a * maskWeight;
+    // Upstream Bounded Mode: preserve horizontal NTSC chroma bleed halo around alpha edges
+    let bleedAlpha = max(origSample.a, col.a);
+    let objAlpha = bleedAlpha * maskWeight;
     if (objAlpha < 0.001) {
       out.videoOut = vec4<f32>(0.0);
       out.matteOut = vec4<f32>(0.0);
       return out;
     }
     let finalRgb = mix(origSample.rgb, col.rgb, maskWeight);
-    out.videoOut = vec4<f32>(finalRgb * origSample.a, origSample.a);
-    out.matteOut = vec4<f32>(vec3<f32>(origSample.a), 1.0);
+    out.videoOut = vec4<f32>(finalRgb * bleedAlpha, bleedAlpha);
+    out.matteOut = vec4<f32>(vec3<f32>(bleedAlpha), 1.0);
     return out;
   } else {
     // Canvas Mode: whole screen processed
@@ -251,7 +276,20 @@ fn fs_main(@location(0) uv: vec2<f32>) -> StageOutput {
       return out;
     }
     let vig = calcVignette(workUV, vignetteAmt);
-    let finalCol = vec4<f32>(col.rgb * vig, col.a);
+    var finalRgb = col.rgb * vig;
+
+    // 12. Lazy Phosphor Persistence / Afterglow (only active when persistence > 0.001)
+    if (persistence > 0.001) {
+      let prevSample = textureSampleLevel(prevTex, smp, uv, 0.0).rgb;
+      let decayTint = select(
+        vec3<f32>(0.94, 0.96, 1.0),
+        select(vec3<f32>(0.85, 1.0, 0.88), vec3<f32>(1.0, 0.88, 0.72), phosphorType == 1),
+        displayMode == 2
+      );
+      finalRgb = max(finalRgb, prevSample * persistence * decayTint);
+    }
+
+    let finalCol = vec4<f32>(finalRgb, col.a);
     if (hasMask) {
       let blended = mix(origSample, finalCol, maskWeight);
       out.videoOut = blended;

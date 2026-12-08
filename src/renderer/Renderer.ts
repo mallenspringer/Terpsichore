@@ -73,6 +73,9 @@ import { LumaBandsWGSL } from './shaders/LumaBands';
 import { ChromaBandsWGSL } from './shaders/ChromaBands';
 import { GlyphMapWGSL } from './shaders/GlyphMap';
 import { OutlineWGSL } from './shaders/Outline';
+import { RasterSynthEncodeWGSL, RasterSynthDecodeWGSL } from './shaders/RasterSynth';
+import { TubeYokeRasterWGSL, TubeYokeRuttWGSL } from './shaders/TubeYoke';
+import { CircuitBendWGSL } from './shaders/CircuitBend';
 import { BadAnalogWGSL } from './shaders/BadAnalog';
 import { DataMoshWGSL } from './shaders/DataMosh';
 import { VideoFeedbackWGSL } from './shaders/VideoFeedback';
@@ -90,7 +93,7 @@ import {
   NoiseVideoSource, ColorNoiseSource, InverterEffect, PixelProcessorEffect,
   PatternEffect, KaleidoscopeEffect, SampleAndHoldEffect, OscilloscopeEffect, SpectralSplitterEffect, WaterfallSpectrogramEffect,
   SpokenWordVisualizerEffect, PoetrySequencerEffect, BlackoutPoetryEffect,
-  LayerState, AnySource, GraphEdge, ImageCueSource, TextCueSource, TextMakerEffect, LumaBandsEffect, ChromaBandsEffect, GlyphMapEffect, OutlineEffect, BadAnalogEffect, DataMoshEffect, FeedbackProEffect
+  LayerState, AnySource, GraphEdge, ImageCueSource, TextCueSource, TextMakerEffect, LumaBandsEffect, ChromaBandsEffect, GlyphMapEffect, OutlineEffect, RasterSynthEffect, TubeYokeEffect, CircuitBendEffect, BadAnalogEffect, DataMoshEffect, FeedbackProEffect
 } from '../state/types';
 
 export class Renderer {
@@ -192,7 +195,23 @@ export class Renderer {
   private chromaBandsPipeline!: GPURenderPipeline;
   private glyphMapPipeline!: GPURenderPipeline;
   private outlinePipeline!: GPURenderPipeline;
+  private rasterSynthEncodePipeline!: GPURenderPipeline;
+  private rasterSynthDecodePipeline!: GPURenderPipeline;
+  private rasterSynthWireTex: Record<string, GPUTexture> = {};
+  private rasterSynthResetTime: Record<string, number> = {};
+  private rasterSynthLastResetTrig: Record<string, number> = {};
+  private rasterSynthLastSyncTs: Record<string, number> = {};
+  private tubeYokeRasterPipeline!: GPURenderPipeline;
+  private tubeYokeRuttPipeline!: GPURenderPipeline;
+  private tubeYokeDegaussStart: Record<string, number> = {};
+  private tubeYokeLastDegaussTs: Record<string, number> = {};
+  private tubeYokeLastDegaussTrig: Record<string, number> = {};
+  private circuitBendPipeline!: GPURenderPipeline;
+  private circuitBendBurstStart: Record<string, number> = {};
+  private circuitBendLastBurstTs: Record<string, number> = {};
+  private circuitBendLastBurstTrig: Record<string, number> = {};
   private badAnalogPipeline!: GPURenderPipeline;
+  private badAnalogHistory: Record<string, GPUTexture> = {};
   private dataMoshPipeline!: GPURenderPipeline;
   private dataMoshHistoryA: Record<string, GPUTexture> = {};
   private dataMoshHistoryB: Record<string, GPUTexture> = {};
@@ -392,6 +411,10 @@ export class Renderer {
     this.fpFrozenTex = {};
     this.fpWasFrozen = {};
     this.fpInitialized = {};
+    Object.values(this.rasterSynthWireTex).forEach(t => t.destroy());
+    this.rasterSynthWireTex = {};
+    Object.values(this.badAnalogHistory).forEach(t => t.destroy());
+    this.badAnalogHistory = {};
     this.grassDepthTextures.forEach(t => t.destroy());
     this.grassDepthTextures.clear();
   }
@@ -1045,8 +1068,117 @@ export class Renderer {
     });
     this.effectLayouts.set('Outline', this.outlinePipeline.getBindGroupLayout(0));
 
-    this.badAnalogPipeline = this.device.createRenderPipeline({
+    const rasterSynthEncodeBindGroupLayout = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      ]
+    });
+    this.rasterSynthEncodePipeline = this.device.createRenderPipeline({
+      layout: this.device.createPipelineLayout({ bindGroupLayouts: [rasterSynthEncodeBindGroupLayout] }),
+      vertex,
+      fragment: {
+        module: this.device.createShaderModule({ code: RasterSynthEncodeWGSL }),
+        entryPoint: 'fs_main',
+        targets: [{ format: 'rgba16float' }]
+      },
+      primitive
+    });
+    this.effectLayouts.set('RasterSynthEncode', rasterSynthEncodeBindGroupLayout);
+
+    const rasterSynthDecodeBindGroupLayout = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      ]
+    });
+    this.rasterSynthDecodePipeline = this.device.createRenderPipeline({
+      layout: this.device.createPipelineLayout({ bindGroupLayouts: [rasterSynthDecodeBindGroupLayout] }),
+      vertex,
+      fragment: {
+        module: this.device.createShaderModule({ code: RasterSynthDecodeWGSL }),
+        entryPoint: 'fs_main',
+        targets: [
+          { format: this.format },
+          { format: this.format }
+        ]
+      },
+      primitive
+    });
+    this.effectLayouts.set('RasterSynthDecode', rasterSynthDecodeBindGroupLayout);
+
+    const tubeYokeBindGroupLayout = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 2, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      ]
+    });
+    const tubeYokePipelineLayout = this.device.createPipelineLayout({ bindGroupLayouts: [tubeYokeBindGroupLayout] });
+    this.tubeYokeRasterPipeline = this.device.createRenderPipeline({
+      layout: tubeYokePipelineLayout,
+      vertex,
+      fragment: {
+        module: this.device.createShaderModule({ code: TubeYokeRasterWGSL }),
+        entryPoint: 'fs_main',
+        targets: [
+          { format: this.format },
+          { format: this.format }
+        ]
+      },
+      primitive
+    });
+    const ruttShaderModule = this.device.createShaderModule({ code: TubeYokeRuttWGSL });
+    const additiveBlend: GPUBlendState = {
+      color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+      alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'max' }
+    };
+    this.tubeYokeRuttPipeline = this.device.createRenderPipeline({
+      layout: tubeYokePipelineLayout,
+      vertex: { module: ruttShaderModule, entryPoint: 'vs_main' },
+      fragment: {
+        module: ruttShaderModule,
+        entryPoint: 'fs_main',
+        targets: [
+          { format: this.format, blend: additiveBlend },
+          { format: this.format, blend: additiveBlend }
+        ]
+      },
+      primitive: { topology: 'triangle-list' }
+    });
+    this.effectLayouts.set('TubeYoke', tubeYokeBindGroupLayout);
+
+    this.circuitBendPipeline = this.device.createRenderPipeline({
       layout,
+      vertex,
+      fragment: {
+        module: this.device.createShaderModule({ code: CircuitBendWGSL }),
+        entryPoint: 'fs_main',
+        targets: [
+          { format: this.format },
+          { format: this.format }
+        ]
+      },
+      primitive
+    });
+    this.effectLayouts.set('CircuitBend', this.circuitBendPipeline.getBindGroupLayout(0));
+
+    const badAnalogBindGroupLayout = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      ]
+    });
+    this.badAnalogPipeline = this.device.createRenderPipeline({
+      layout: this.device.createPipelineLayout({ bindGroupLayouts: [badAnalogBindGroupLayout] }),
       vertex,
       fragment: {
         module: this.device.createShaderModule({ code: BadAnalogWGSL }),
@@ -1058,7 +1190,7 @@ export class Renderer {
       },
       primitive
     });
-    this.effectLayouts.set('BadAnalog', this.badAnalogPipeline.getBindGroupLayout(0));
+    this.effectLayouts.set('BadAnalog', badAnalogBindGroupLayout);
 
     this.dataMoshPipeline = this.device.createRenderPipeline({
       layout,
@@ -1499,11 +1631,22 @@ export class Renderer {
     pruneTexRecord(this.fpHistoryA);
     pruneTexRecord(this.fpHistoryB);
     pruneTexRecord(this.fpFrozenTex);
+    pruneTexRecord(this.rasterSynthWireTex);
+    pruneTexRecord(this.badAnalogHistory);
     pruneAnyRecord(this.fpPingPong);
     pruneAnyRecord(this.fpLastClear);
     pruneAnyRecord(this.fpLastClearCV);
     pruneAnyRecord(this.fpWasFrozen);
     pruneAnyRecord(this.fpInitialized);
+    pruneAnyRecord(this.rasterSynthResetTime);
+    pruneAnyRecord(this.rasterSynthLastResetTrig);
+    pruneAnyRecord(this.rasterSynthLastSyncTs);
+    pruneAnyRecord(this.tubeYokeDegaussStart);
+    pruneAnyRecord(this.tubeYokeLastDegaussTs);
+    pruneAnyRecord(this.tubeYokeLastDegaussTrig);
+    pruneAnyRecord(this.circuitBendBurstStart);
+    pruneAnyRecord(this.circuitBendLastBurstTs);
+    pruneAnyRecord(this.circuitBendLastBurstTrig);
 
     for (const k of this.textMakerRuntime.keys()) {
       if (!isKeyActive(k)) this.textMakerRuntime.delete(k);
@@ -1775,9 +1918,15 @@ export class Renderer {
           if (!effect) return;
 
           // Category A: Generators (Sources or Visualizers that don't REQUIRE an input texture)
-          if (['ShapeGenerator', 'VideoFile', 'VideoURL', 'WebcamCapture', 'ImageFile', 'ImageLoader', 'NoiseSource', 'ColorNoise', 'ImageCue', 'TextCue', 'TextMaker', 'BlackoutPoetry', 'SpectralSplitter', 'Oscilloscope', 'WaterfallSpectrogram', 'SpokenWordVisualizer', 'ParticleCloud', 'GrassField', 'Arabesque'].includes(effect.type)) {
+          if (['ShapeGenerator', 'VideoFile', 'VideoURL', 'WebcamCapture', 'ImageFile', 'ImageLoader', 'NoiseSource', 'ColorNoise', 'ImageCue', 'TextCue', 'TextMaker', 'BlackoutPoetry', 'SpectralSplitter', 'Oscilloscope', 'WaterfallSpectrogram', 'SpokenWordVisualizer', 'ParticleCloud', 'GrassField', 'Arabesque', 'RasterSynth', 'TubeYoke'].includes(effect.type)) {
             const genTarget = this.ensureTexture(nodeId, 'video_out');
-            if (effect.type === 'TextCue') {
+            if (effect.type === 'RasterSynth') {
+              this.renderRasterSynth(layer, nodeId, effect as RasterSynthEffect, genTarget, timeSec, commandEncoder);
+              return;
+            } else if (effect.type === 'TubeYoke') {
+              this.renderTubeYoke(layer, nodeId, effect as TubeYokeEffect, genTarget, timeSec, commandEncoder);
+              return;
+            } else if (effect.type === 'TextCue') {
               this.renderTextCueSource(layer, nodeId, genTarget, commandEncoder);
               return;
             } else if (effect.type === 'TextMaker') {
@@ -2782,11 +2931,97 @@ export class Renderer {
               const bg = this.device.createBindGroup({ layout, entries });
               pass.setPipeline(pipeline); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
               pipeline = null;
+          } else if (effect.type === 'CircuitBend') {
+              pipeline = this.circuitBendPipeline;
+              const ef = effect as CircuitBendEffect;
+              const uniformBuffer = this.getUniformBuffer(`${nodeId}.uniforms`, 112);
+              const f32 = new Float32Array(28);
+
+              const texAIn = this.getConnectedInputTexture(layer, nodeId, 'a_in');
+              const texBIn = this.getConnectedInputTexture(layer, nodeId, 'b_in');
+              const hasA = texAIn ? 1.0 : 0.0;
+              const hasB = texBIn ? 1.0 : 0.0;
+
+              // Burst trigger envelope
+              const burstTs = ef.bendBurstTrigger ?? 0;
+              const prevBurstTs = this.circuitBendLastBurstTs[nodeId] ?? 0;
+              if (burstTs > prevBurstTs) {
+                this.circuitBendLastBurstTs[nodeId] = burstTs;
+                this.circuitBendBurstStart[nodeId] = timeSec;
+              }
+              const trigVal = this.getEffectiveParam(layer, nodeId, 'bend_trig', 0.0, timeSec);
+              const prevTrig = this.circuitBendLastBurstTrig[nodeId] ?? 0.0;
+              if (trigVal > 0.5 && prevTrig <= 0.5) {
+                this.circuitBendBurstStart[nodeId] = timeSec;
+              }
+              this.circuitBendLastBurstTrig[nodeId] = trigVal;
+              const burstStart = this.circuitBendBurstStart[nodeId];
+              const burstAge = burstStart !== undefined ? Math.max(0.0, timeSec - burstStart) : 99.0;
+              const burstEnv = burstAge < 0.8 ? Math.exp(-burstAge * 5.5) : 0.0;
+
+              // CV Modulations
+              const dirtyMix = Math.max(0.0, Math.min(1.0, this.getEffectiveParam(layer, nodeId, 'mix_cv', ef.dirtyMix ?? 0.5, timeSec)));
+              const voltageStarve = Math.max(0.0, Math.min(1.5, this.getEffectiveParam(layer, nodeId, 'starve_cv', ef.voltageStarve ?? 0.0, timeSec)));
+              const enhancerGain = Math.max(0.0, Math.min(2.5, this.getEffectiveParam(layer, nodeId, 'overdrive_cv', ef.enhancerGain ?? 0.25, timeSec)));
+              const glitchCv = Math.max(0.0, Math.min(1.0, this.getEffectiveParam(layer, nodeId, 'glitch_cv', 0.0, timeSec)));
+
+              const aspect = target.width / Math.max(1, target.height);
+
+              // params0: [hasA, hasB, aspect, timeSec]
+              f32[0] = hasA;
+              f32[1] = hasB;
+              f32[2] = aspect;
+              f32[3] = timeSec;
+
+              // params1: [dirtyMix, syncFight, bDriftSpeed, diodeClip]
+              f32[4] = dirtyMix;
+              f32[5] = ef.syncFight ?? 0.55;
+              f32[6] = ef.bDriftSpeed ?? 0.35;
+              f32[7] = ef.diodeClip ?? 0.35;
+
+              // params2: [voltageStarve, enhancerGain, cometSmear, burstEnv]
+              f32[8] = voltageStarve;
+              f32[9] = enhancerGain;
+              f32[10] = ef.cometSmear ?? 0.15;
+              f32[11] = burstEnv;
+
+              // params3: [bendSyncStarve, bendDcClamp, bendChromaKill, bendLumaInvert]
+              f32[12] = ef.bendSyncStarve ? 1.0 : 0.0;
+              f32[13] = ef.bendDcClamp ? 1.0 : 0.0;
+              f32[14] = ef.bendChromaKill ? 1.0 : 0.0;
+              f32[15] = ef.bendLumaInvert ? 1.0 : 0.0;
+
+              // params4: [bendBusShort, glitchCv, texWidth, texHeight]
+              f32[16] = ef.bendBusShort ? 1.0 : 0.0;
+              f32[17] = glitchCv;
+              f32[18] = target.width;
+              f32[19] = target.height;
+
+              this.device.queue.writeBuffer(uniformBuffer, 0, f32);
+              entries = [
+                { binding: 0, resource: { buffer: uniformBuffer } },
+                { binding: 1, resource: (texAIn ?? this.blankTexture).createView() },
+                { binding: 2, resource: (texBIn ?? this.blankTexture).createView() },
+                { binding: 3, resource: this.sampler }
+              ];
+
+              const isMatteConnected = (layer.graph?.edges || []).some(c => c.fromNodeId === nodeId && c.fromPort === 'matte_out');
+              const matteTex = this.ensureTexture(nodeId, 'matte_out');
+              const pass = commandEncoder.beginRenderPass({
+                colorAttachments: [
+                  { view: target.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+                  { view: matteTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: isMatteConnected ? 'store' : 'discard' }
+                ]
+              });
+              const cbLayout = this.effectLayouts.get('CircuitBend') || pipeline.getBindGroupLayout(0);
+              const bg = this.device.createBindGroup({ layout: cbLayout, entries });
+              pass.setPipeline(pipeline); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
+              pipeline = null;
           } else if (effect.type === 'BadAnalog') {
               pipeline = this.badAnalogPipeline;
               const ef = effect as BadAnalogEffect;
-              const uniformBuffer = this.getUniformBuffer(`${nodeId}.uniforms`, 96);
-              const f32 = new Float32Array(24);
+              const uniformBuffer = this.getUniformBuffer(`${nodeId}.uniforms`, 112);
+              const f32 = new Float32Array(28);
 
               // Display mode map: crt=0, vector=1, monochrome=2, matrix_lcd=3
               const dispMap: Record<string, number> = { crt: 0, vector: 1, monochrome: 2, matrix_lcd: 3 };
@@ -2812,6 +3047,28 @@ export class Renderer {
               const bleedVal = Math.max(0.0, Math.min(2.0, this.getEffectiveParam(layer, ef.id, 'bleed_cv', baseBleed, timeSec)));
 
               const glitchTrigVal = Math.max(0.0, Math.min(1.0, this.getEffectiveParam(layer, ef.id, 'glitch_trig', 0.0, timeSec)));
+
+              const persistenceVal = Math.max(0.0, Math.min(0.95, ef.persistence ?? 0.0));
+              const interlaceBobVal = Math.max(0.0, Math.min(1.0, ef.interlaceBob ?? 0.0));
+              const rfGhostVal = Math.max(0.0, Math.min(1.0, ef.rfGhost ?? 0.0));
+
+              // Lazy-allocate phosphor history ONLY when persistence > 0.001
+              let prevTex: GPUTexture | null = null;
+              if (persistenceVal > 0.001) {
+                prevTex = this.badAnalogHistory[nodeId];
+                if (!prevTex || prevTex.width !== target.width || prevTex.height !== target.height) {
+                  if (prevTex) prevTex.destroy();
+                  prevTex = this.device.createTexture({
+                    size: [target.width, target.height],
+                    format: this.format,
+                    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+                  });
+                  this.badAnalogHistory[nodeId] = prevTex;
+                }
+              } else if (this.badAnalogHistory[nodeId]) {
+                this.badAnalogHistory[nodeId].destroy();
+                delete this.badAnalogHistory[nodeId];
+              }
 
               // params0: [displayMode, processTarget, phosphorType, timeSec]
               f32[0] = displayModeVal;
@@ -2849,12 +3106,19 @@ export class Renderer {
               f32[22] = glitchTrigVal;
               f32[23] = 0.0;
 
+              // params6: [persistence, interlaceBob, rfGhost, fieldParity]
+              f32[24] = persistenceVal;
+              f32[25] = interlaceBobVal;
+              f32[26] = rfGhostVal;
+              f32[27] = this.frameCount & 1;
+
               this.device.queue.writeBuffer(uniformBuffer, 0, f32);
               entries = [
                 { binding: 0, resource: { buffer: uniformBuffer } },
                 { binding: 1, resource: tex.createView() },
                 { binding: 2, resource: maskTex ? maskTex.createView() : this.blankTexture.createView() },
-                { binding: 3, resource: this.sampler }
+                { binding: 3, resource: this.sampler },
+                { binding: 4, resource: (prevTex ?? this.blankTexture).createView() }
               ];
 
               const isMatteConnected = (layer.graph?.edges || []).some(c => c.fromNodeId === nodeId && c.fromPort === 'matte_out');
@@ -2865,9 +3129,12 @@ export class Renderer {
                   { view: matteTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: isMatteConnected ? 'store' : 'discard' }
                 ]
               });
-              const layout = this.effectLayouts.get(effect.type) || pipeline.getBindGroupLayout(0);
-              const bg = this.device.createBindGroup({ layout, entries });
+              const baLayout = this.effectLayouts.get('BadAnalog') || pipeline.getBindGroupLayout(0);
+              const bg = this.device.createBindGroup({ layout: baLayout, entries });
               pass.setPipeline(pipeline); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
+              if (prevTex) {
+                commandEncoder.copyTextureToTexture({ texture: target }, { texture: prevTex }, [target.width, target.height, 1]);
+              }
               pipeline = null;
           } else if (effect.type === 'DataMosh') {
               pipeline = this.dataMoshPipeline;
@@ -4995,6 +5262,430 @@ export class Renderer {
     const interpolation = interpMap[paletteEffect.interpolation ?? 'linear'] ?? 0;
 
     return { colors, positions, count, interpolation };
+  }
+
+  private renderRasterSynth(
+    layer: LayerState,
+    nodeId: string,
+    ef: RasterSynthEffect,
+    target: GPUTexture,
+    timeSec: number,
+    commandEncoder: GPUCommandEncoder
+  ) {
+    const uniformBuffer = this.getUniformBuffer(`${nodeId}.uniforms`, 336);
+
+    const videoInTex = this.getConnectedInputTexture(layer, nodeId, 'video_in');
+    const modVideoInTex = this.getConnectedInputTexture(layer, nodeId, 'mod_video_in');
+
+    // Resolve optional audio_in bus (same bus resolution as Oscilloscope)
+    const audioEdge = layer?.graph?.edges.find(e => e.toNodeId === nodeId && e.toPort === 'audio_in');
+    let hasAudio = false;
+    let waveform = new Float32Array(2048);
+    if (audioEdge) {
+      let busId = 'master';
+      const sourceEffect = layer?.effects.find(e => e.id === audioEdge.fromNodeId);
+      if (sourceEffect?.type === 'AudioSource') {
+        busId = (sourceEffect as any).busId || 'master';
+      } else if (
+        audioEdge.fromNodeId === 'source' ||
+        sourceEffect?.type === 'VideoFile' ||
+        sourceEffect?.type === 'VideoURL' ||
+        sourceEffect?.type === 'AudioFile' ||
+        sourceEffect?.type === 'AudioInput' ||
+        sourceEffect?.type === 'SystemAudio' ||
+        sourceEffect?.type === 'AudioTransformer' ||
+        sourceEffect?.type === 'AudioToCV'
+      ) {
+        const baseId = audioEdge.fromNodeId === 'source' ? layer.id : audioEdge.fromNodeId;
+        busId = (audioEdge.fromPort === 'ch1_out' || audioEdge.fromPort === 'ch2_out')
+          ? `${baseId}__${audioEdge.fromPort}`
+          : baseId;
+      }
+      const busData = AudioEngine.getInstance().getBusData(busId);
+      if (busData && busData.waveform) {
+        waveform = busData.waveform;
+        hasAudio = true;
+      }
+    }
+    const audioStorageBuffer = this.getStorageBuffer(`${nodeId}.raster_audio`, waveform.byteLength);
+    this.device.queue.writeBuffer(audioStorageBuffer, 0, waveform as any);
+
+    // Handle sync_reset_trig (both CV trigger edge & UI button timestamp)
+    const syncTs = ef.syncResetTrigger ?? 0;
+    const prevSyncTs = this.rasterSynthLastSyncTs[nodeId] ?? 0;
+    if (syncTs > prevSyncTs) {
+      this.rasterSynthLastSyncTs[nodeId] = syncTs;
+      this.rasterSynthResetTime[nodeId] = timeSec;
+    }
+    const resetTrigVal = this.getEffectiveParam(layer, nodeId, 'sync_reset_trig', 0.0, timeSec);
+    const prevResetTrig = this.rasterSynthLastResetTrig[nodeId] ?? 0.0;
+    if (resetTrigVal > 0.5 && prevResetTrig <= 0.5) {
+      this.rasterSynthResetTime[nodeId] = timeSec;
+    }
+    this.rasterSynthLastResetTrig[nodeId] = resetTrigVal;
+    const effectiveTime = Math.max(0.0, timeSec - (this.rasterSynthResetTime[nodeId] ?? 0.0));
+
+    // Mode & enum mappings
+    const inputModeMap: Record<string, number> = {
+      auto: 0, standalone: 1, fm_mod: 2, sync_bend: 3, colorize: 4, ring_mod: 5
+    };
+    const colorStdMap: Record<string, number> = {
+      ntsc: 0, pal: 1, rgb_matrix: 2, monochrome: 3
+    };
+    const rampMap: Record<string, number> = {
+      h_v: 0, radial: 1, diamond: 2, parabolic: 3, bars: 4
+    };
+    const waveMap: Record<string, number> = {
+      sine: 0, tri: 1, saw: 2, square: 3, staircase: 4
+    };
+
+    const aspect = target.width / Math.max(1, target.height);
+
+    // Evaluate CV modulations
+    const oscAFreq = Math.max(0.1, this.getEffectiveParam(layer, nodeId, 'h_freq_cv', ef.oscAFreq ?? 4.0, timeSec));
+    const oscBFreq = Math.max(0.1, this.getEffectiveParam(layer, nodeId, 'v_freq_cv', ef.oscBFreq ?? 3.0, timeSec));
+    const fmAmount = Math.max(0.0, this.getEffectiveParam(layer, nodeId, 'fm_cv', ef.fmAmount ?? 0.45, timeSec));
+    const wavefold = Math.max(0.0, this.getEffectiveParam(layer, nodeId, 'fold_cv', ef.wavefold ?? 0.6, timeSec));
+    const colorburstPhaseDeg = this.getEffectiveParam(layer, nodeId, 'phase_cv', ef.colorburstPhase ?? 0.0, timeSec);
+    const syncCrush = Math.max(0.0, this.getEffectiveParam(layer, nodeId, 'sync_crush_cv', ef.syncCrush ?? 0.0, timeSec));
+
+    const pal = this.getConnectedPalette(layer, nodeId, 'palette_in');
+
+    const f32 = new Float32Array(84);
+    // params0: [inputMode, colorStandard, hasVideoIn, hasModVideoIn]
+    f32[0] = inputModeMap[ef.inputMode ?? 'auto'] ?? 0;
+    f32[1] = colorStdMap[ef.colorStandard ?? 'ntsc'] ?? 0;
+    f32[2] = videoInTex ? 1.0 : 0.0;
+    f32[3] = modVideoInTex ? 1.0 : 0.0;
+
+    // params1: [aspect, timeSec, hasAudio, phaseLock]
+    f32[4] = aspect;
+    f32[5] = effectiveTime;
+    f32[6] = hasAudio ? 1.0 : 0.0;
+    f32[7] = (ef.phaseLock ?? true) ? 1.0 : 0.0;
+
+    // params2: [hSyncDetune, vSyncDetune, vBlankBar, syncCrush]
+    f32[8] = ef.hSyncDetune ?? 0.0;
+    f32[9] = ef.vSyncDetune ?? 0.0;
+    f32[10] = ef.vBlankBar ?? 0.12;
+    f32[11] = syncCrush;
+
+    // params3: [lineSlip, rampMode, oscAWave, oscBWave]
+    f32[12] = ef.lineSlip ?? 0.0;
+    f32[13] = rampMap[ef.rampMode ?? 'h_v'] ?? 0;
+    f32[14] = waveMap[ef.oscAWave ?? 'sine'] ?? 0;
+    f32[15] = waveMap[ef.oscBWave ?? 'tri'] ?? 1;
+
+    // params4: [oscAFreq, oscAAngleRad, oscASpeed, oscBFreq]
+    f32[16] = oscAFreq;
+    f32[17] = ((ef.oscAAngle ?? 0) * Math.PI) / 180.0;
+    f32[18] = ef.oscASpeed ?? 0.35;
+    f32[19] = oscBFreq;
+
+    // params5: [oscBAngleRad, oscBSpeed, fmAmount, oscMix]
+    f32[20] = ((ef.oscBAngle ?? 90) * Math.PI) / 180.0;
+    f32[21] = ef.oscBSpeed ?? -0.2;
+    f32[22] = fmAmount;
+    f32[23] = ef.oscMix ?? 0.5;
+
+    // params6: [comparatorThresh, comparatorSoftness, wavefold, wavefoldSymmetry]
+    f32[24] = ef.comparatorThresh ?? 0.0;
+    f32[25] = ef.comparatorSoftness ?? 0.08;
+    f32[26] = wavefold;
+    f32[27] = ef.wavefoldSymmetry ?? 0.0;
+
+    // params7: [subcarrierFreq, colorburstPhaseRad, colorburstDrift, crossColor]
+    f32[28] = ef.subcarrierFreq ?? 64.0;
+    f32[29] = (colorburstPhaseDeg * Math.PI) / 180.0;
+    f32[30] = ef.colorburstDrift ?? 0.15;
+    f32[31] = ef.crossColor ?? 0.35;
+
+    // params8: [chromaBandwidth, saturation, audioInject, usePalette]
+    f32[32] = ef.chromaBandwidth ?? 0.65;
+    f32[33] = ef.saturation ?? 1.2;
+    f32[34] = ef.audioInject ?? 0.4;
+    f32[35] = pal ? 1.0 : 0.0;
+
+    // params9: [paletteCount, paletteInterp, texWidth, texHeight]
+    f32[36] = pal ? pal.count : 0;
+    f32[37] = pal ? pal.interpolation : 0;
+    f32[38] = target.width;
+    f32[39] = target.height;
+
+    // params10: [wireInject, carrierDetune, 0, 0]
+    f32[40] = ef.wireInject ?? 0.0;
+    f32[41] = ef.carrierDetune ?? 0.0;
+    f32[42] = 0.0;
+    f32[43] = 0.0;
+
+    if (pal) {
+      for (let i = 0; i < 8; i++) {
+        f32[44 + i * 4 + 0] = pal.colors[i][0];
+        f32[44 + i * 4 + 1] = pal.colors[i][1];
+        f32[44 + i * 4 + 2] = pal.colors[i][2];
+        f32[44 + i * 4 + 3] = pal.colors[i][3];
+        f32[76 + i] = pal.positions[i];
+      }
+    }
+
+    this.device.queue.writeBuffer(uniformBuffer, 0, f32);
+
+    // Ensure intermediate 1D baseband composite wire texture (rgba16float)
+    let wireTex = this.rasterSynthWireTex[nodeId];
+    if (!wireTex || wireTex.width !== target.width || wireTex.height !== target.height) {
+      if (wireTex) wireTex.destroy();
+      wireTex = this.device.createTexture({
+        size: [target.width, target.height],
+        format: 'rgba16float',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+      });
+      this.rasterSynthWireTex[nodeId] = wireTex;
+    }
+
+    // Pass 1: Composite Encoder + Analog Wire Manipulation -> wireTex
+    const encodeLayout = this.effectLayouts.get('RasterSynthEncode') || this.rasterSynthEncodePipeline.getBindGroupLayout(0);
+    const encodeBg = this.device.createBindGroup({
+      layout: encodeLayout,
+      entries: [
+        { binding: 0, resource: { buffer: uniformBuffer } },
+        { binding: 1, resource: (videoInTex ?? this.blankTexture).createView() },
+        { binding: 2, resource: (modVideoInTex ?? this.blankTexture).createView() },
+        { binding: 3, resource: this.sampler },
+        { binding: 4, resource: { buffer: audioStorageBuffer } },
+      ]
+    });
+    const pass1 = commandEncoder.beginRenderPass({
+      colorAttachments: [
+        { view: wireTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }
+      ]
+    });
+    pass1.setPipeline(this.rasterSynthEncodePipeline);
+    pass1.setBindGroup(0, encodeBg);
+    pass1.draw(3);
+    pass1.end();
+
+    // Pass 2: Quadrature NTSC/PAL Demodulator -> video_out + matte_out
+    const decodeLayout = this.effectLayouts.get('RasterSynthDecode') || this.rasterSynthDecodePipeline.getBindGroupLayout(0);
+    const decodeBg = this.device.createBindGroup({
+      layout: decodeLayout,
+      entries: [
+        { binding: 0, resource: { buffer: uniformBuffer } },
+        { binding: 1, resource: wireTex.createView() },
+        { binding: 2, resource: this.sampler },
+      ]
+    });
+    const isMatteConnected = (layer.graph?.edges || []).some(c => c.fromNodeId === nodeId && c.fromPort === 'matte_out');
+    const matteTex = this.ensureTexture(nodeId, 'matte_out');
+    const pass2 = commandEncoder.beginRenderPass({
+      colorAttachments: [
+        { view: target.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+        { view: matteTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: isMatteConnected ? 'store' : 'discard' }
+      ]
+    });
+    pass2.setPipeline(this.rasterSynthDecodePipeline);
+    pass2.setBindGroup(0, decodeBg);
+    pass2.draw(3);
+    pass2.end();
+  }
+
+  private renderTubeYoke(
+    layer: LayerState,
+    nodeId: string,
+    ef: TubeYokeEffect,
+    target: GPUTexture,
+    timeSec: number,
+    commandEncoder: GPUCommandEncoder
+  ) {
+    const uniformBuffer = this.getUniformBuffer(`${nodeId}.uniforms`, 416);
+
+    const videoInTex = this.getConnectedInputTexture(layer, nodeId, 'video_in');
+    const displaceTex = this.getConnectedInputTexture(layer, nodeId, 'displace_in');
+
+    // Resolve optional audio_in bus and downsample into 64 floats inside the uniform buffer
+    const audioEdge = layer?.graph?.edges.find(e => e.toNodeId === nodeId && e.toPort === 'audio_in');
+    let hasAudio = false;
+    let waveform: Float32Array | null = null;
+    if (audioEdge) {
+      let busId = 'master';
+      const sourceEffect = layer?.effects.find(e => e.id === audioEdge.fromNodeId);
+      if (sourceEffect?.type === 'AudioSource') {
+        busId = (sourceEffect as any).busId || 'master';
+      } else if (
+        audioEdge.fromNodeId === 'source' ||
+        sourceEffect?.type === 'VideoFile' ||
+        sourceEffect?.type === 'VideoURL' ||
+        sourceEffect?.type === 'AudioFile' ||
+        sourceEffect?.type === 'AudioInput' ||
+        sourceEffect?.type === 'SystemAudio' ||
+        sourceEffect?.type === 'AudioTransformer' ||
+        sourceEffect?.type === 'AudioToCV'
+      ) {
+        const baseId = audioEdge.fromNodeId === 'source' ? layer.id : audioEdge.fromNodeId;
+        busId = (audioEdge.fromPort === 'ch1_out' || audioEdge.fromPort === 'ch2_out')
+          ? `${baseId}__${audioEdge.fromPort}`
+          : baseId;
+      }
+      const busData = AudioEngine.getInstance().getBusData(busId);
+      if (busData && busData.waveform) {
+        waveform = busData.waveform;
+        hasAudio = true;
+      }
+    }
+
+    // Handle degauss_trig (UI button timestamp & CV trigger rising edge)
+    const degTs = ef.degaussTrigger ?? 0;
+    const prevDegTs = this.tubeYokeLastDegaussTs[nodeId] ?? 0;
+    if (degTs > prevDegTs) {
+      this.tubeYokeLastDegaussTs[nodeId] = degTs;
+      this.tubeYokeDegaussStart[nodeId] = timeSec;
+    }
+    const degTrigVal = this.getEffectiveParam(layer, nodeId, 'degauss_trig', 0.0, timeSec);
+    const prevDegTrig = this.tubeYokeLastDegaussTrig[nodeId] ?? 0.0;
+    if (degTrigVal > 0.5 && prevDegTrig <= 0.5) {
+      this.tubeYokeDegaussStart[nodeId] = timeSec;
+    }
+    this.tubeYokeLastDegaussTrig[nodeId] = degTrigVal;
+    const degStart = this.tubeYokeDegaussStart[nodeId];
+    const degaussAgeSec = degStart !== undefined ? Math.max(0.0, timeSec - degStart) : 99.0;
+
+    // Mode mapping: 0=yoke_raster, 1=rutt_etra, 2=lissajous
+    const modeMap: Record<string, number> = {
+      yoke_raster: 0,
+      rutt_etra: 1,
+      lissajous: 2,
+    };
+    const modeNum = modeMap[ef.mode ?? 'yoke_raster'] ?? 0;
+
+    // CV modulations
+    const ruttDepth = this.getEffectiveParam(layer, nodeId, 'rutt_depth_cv', ef.ruttDepth ?? 0.55, timeSec);
+    const collapseCv = Math.max(0.0, Math.min(1.0, this.getEffectiveParam(layer, nodeId, 'collapse_cv', 0.0, timeSec)));
+    const rawYokeH = Math.max(0.015, this.getEffectiveParam(layer, nodeId, 'yoke_h_cv', ef.yokeHSize ?? 1.0, timeSec));
+    const rawYokeV = Math.max(0.015, this.getEffectiveParam(layer, nodeId, 'yoke_v_cv', ef.yokeVSize ?? 1.0, timeSec));
+    const yokeHSize = rawYokeH * (1.0 - collapseCv * 0.96);
+    const yokeVSize = rawYokeV * (1.0 - collapseCv * 0.96);
+
+    const m1X = Math.max(0.0, Math.min(1.0, this.getEffectiveParam(layer, nodeId, 'magnet_x_cv', ef.magnet1X ?? 0.5, timeSec)));
+    const m1Y = Math.max(0.0, Math.min(1.0, this.getEffectiveParam(layer, nodeId, 'magnet_y_cv', ef.magnet1Y ?? 0.5, timeSec)));
+    const m1Str = ef.magnet1Enabled !== false
+      ? this.getEffectiveParam(layer, nodeId, 'magnet_str_cv', ef.magnet1Strength ?? 0.0, timeSec)
+      : 0.0;
+    const m2Str = ef.magnet2Enabled ? (ef.magnet2Strength ?? 0.0) : 0.0;
+
+    const aspect = target.width / Math.max(1, target.height);
+    const scanlineCount = Math.max(24, Math.min(200, Math.round(ef.scanlineCount ?? 96)));
+
+    const f32 = new Float32Array(104);
+    // params0: [mode, hasVideoIn, hasDisplaceIn, hasAudio]
+    f32[0] = modeNum;
+    f32[1] = videoInTex ? 1.0 : 0.0;
+    f32[2] = displaceTex ? 1.0 : 0.0;
+    f32[3] = hasAudio ? 1.0 : 0.0;
+
+    // params1: [aspect, timeSec, degaussAgeSec, degaussStrength]
+    f32[4] = aspect;
+    f32[5] = timeSec;
+    f32[6] = degaussAgeSec;
+    f32[7] = ef.degaussStrength ?? 0.85;
+
+    // params2: [ruttDepth, scanlineCount, beamThickness, beamIntensity]
+    f32[8] = ruttDepth;
+    f32[9] = scanlineCount;
+    f32[10] = ef.beamThickness ?? 1.0;
+    f32[11] = ef.beamIntensity ?? 1.35;
+
+    // params3: [pitchRad, yawRad, rollRad, zoom]
+    f32[12] = ((ef.pitch ?? 28) * Math.PI) / 180.0;
+    f32[13] = ((ef.yaw ?? -12) * Math.PI) / 180.0;
+    f32[14] = ((ef.roll ?? 0) * Math.PI) / 180.0;
+    f32[15] = ef.zoom ?? 1.0;
+
+    // params4: [yokeHSize, yokeVSize, yokeRotateRad, keystone]
+    f32[16] = yokeHSize;
+    f32[17] = yokeVSize;
+    f32[18] = ((ef.yokeRotate ?? 0) * Math.PI) / 180.0;
+    f32[19] = ef.keystone ?? 0.0;
+
+    // params5: [pincushion, coilCrosstalk, audioYokeH, audioYokeV]
+    f32[20] = ef.pincushion ?? 0.0;
+    f32[21] = ef.coilCrosstalk ?? 0.0;
+    f32[22] = ef.audioYokeH ?? 0.35;
+    f32[23] = ef.audioYokeV ?? 0.35;
+
+    // params6: [convergence, purityShift, verticalLinesFlag, 0]
+    f32[24] = ef.convergence ?? 0.15;
+    f32[25] = ef.purityShift ?? 1.0;
+    f32[26] = ef.verticalLines ? 1.0 : 0.0;
+    f32[27] = 0.0;
+
+    // params7: [magnet1X, magnet1Y, magnet1Strength, magnet1Radius]
+    f32[28] = m1X;
+    f32[29] = m1Y;
+    f32[30] = m1Str;
+    f32[31] = ef.magnet1Radius ?? 0.35;
+
+    // params8: [magnet2X, magnet2Y, magnet2Strength, magnet2Radius]
+    f32[32] = ef.magnet2X ?? 0.72;
+    f32[33] = ef.magnet2Y ?? 0.38;
+    f32[34] = m2Str;
+    f32[35] = ef.magnet2Radius ?? 0.3;
+
+    // params9: [texWidth, texHeight, 0, 0]
+    f32[36] = target.width;
+    f32[37] = target.height;
+    f32[38] = 0.0;
+    f32[39] = 0.0;
+
+    // Pack 64 downsampled audio waveform samples at indices 40..103
+    if (waveform && waveform.length > 0) {
+      const step = waveform.length / 64;
+      for (let i = 0; i < 64; i++) {
+        const idx = Math.min(waveform.length - 1, Math.floor(i * step));
+        f32[40 + i] = waveform[idx];
+      }
+    }
+
+    this.device.queue.writeBuffer(uniformBuffer, 0, f32);
+
+    const layout = this.effectLayouts.get('TubeYoke') || this.tubeYokeRasterPipeline.getBindGroupLayout(0);
+    const bg = this.device.createBindGroup({
+      layout,
+      entries: [
+        { binding: 0, resource: { buffer: uniformBuffer } },
+        { binding: 1, resource: (videoInTex ?? this.blankTexture).createView() },
+        { binding: 2, resource: (displaceTex ?? this.blankTexture).createView() },
+        { binding: 3, resource: this.sampler },
+      ]
+    });
+
+    const isMatteConnected = (layer.graph?.edges || []).some(c => c.fromNodeId === nodeId && c.fromPort === 'matte_out');
+    const matteTex = this.ensureTexture(nodeId, 'matte_out');
+
+    if (modeNum === 1) {
+      // Rutt-Etra 3D Scanline Synthesizer (opaque black glass + additive phosphor ribbons)
+      const totalLines = ef.verticalLines ? scanlineCount * 2 : scanlineCount;
+      const pass = commandEncoder.beginRenderPass({
+        colorAttachments: [
+          { view: target.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+          { view: matteTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: isMatteConnected ? 'store' : 'discard' }
+        ]
+      });
+      pass.setPipeline(this.tubeYokeRuttPipeline);
+      pass.setBindGroup(0, bg);
+      pass.draw(160 * 6, totalLines);
+      pass.end();
+    } else {
+      // Continuous CRT Yoke / Lissajous Raster
+      const pass = commandEncoder.beginRenderPass({
+        colorAttachments: [
+          { view: target.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+          { view: matteTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: isMatteConnected ? 'store' : 'discard' }
+        ]
+      });
+      pass.setPipeline(this.tubeYokeRasterPipeline);
+      pass.setBindGroup(0, bg);
+      pass.draw(3);
+      pass.end();
+    }
   }
 
   private renderColorNoise(layer: LayerState, nodeId: string, target: GPUTexture, timeSec: number, commandEncoder: GPUCommandEncoder) {

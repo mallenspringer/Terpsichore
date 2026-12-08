@@ -4,6 +4,7 @@ import { createDefaultEffect } from '../moduleFactory';
 import { SignalDispatcher } from '../SignalDispatcher';
 import { PORT_DEFS } from '../../components/NodeGraph/portDefs';
 import { BadAnalogEffect } from '../types';
+import { BadAnalogWGSL } from '../../renderer/shaders/BadAnalog';
 
 vi.mock('../AudioEngine', () => ({
   AudioEngine: {
@@ -62,6 +63,11 @@ describe('BadAnalog Module & Engine Integration', () => {
     expect(effect.maskBrightness).toBe(1.15);
     expect(effect.jitter).toBe(0.08);
     expect(effect.chromaBleed).toBe(0.35);
+    expect(effect.persistence).toBe(0.0);
+    expect(effect.interlaceBob).toBe(0.0);
+    expect(effect.rfGhost).toBe(0.0);
+    expect(BadAnalogWGSL).toContain('var prevTex: texture_2d<f32>');
+    expect(BadAnalogWGSL).toContain('params6: vec4<f32>');
   });
 
   it('should have correct input, mask, and CV ports registered in portDefs', () => {

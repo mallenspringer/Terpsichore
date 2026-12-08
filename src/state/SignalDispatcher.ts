@@ -681,6 +681,48 @@ export class SignalDispatcher {
               ctx.signalValues[`${nodeId}.video_out`] = 1.0;
               ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
             });
+          } else if (effect.type === 'RasterSynth') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const resetTrig = ctx.signalValues[`${nodeId}.sync_reset_trig`] ?? 0;
+                const lastReset = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.sync_reset_trig`) ?? 0;
+                if (resetTrig > 0.5 && lastReset <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { syncResetTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.sync_reset_trig`, resetTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
+          } else if (effect.type === 'TubeYoke') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const degaussTrig = ctx.signalValues[`${nodeId}.degauss_trig`] ?? 0;
+                const lastDegauss = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.degauss_trig`) ?? 0;
+                if (degaussTrig > 0.5 && lastDegauss <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { degaussTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.degauss_trig`, degaussTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
+          } else if (effect.type === 'CircuitBend') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const bendTrig = ctx.signalValues[`${nodeId}.bend_trig`] ?? 0;
+                const lastBend = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.bend_trig`) ?? 0;
+                if (bendTrig > 0.5 && lastBend <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { bendBurstTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.bend_trig`, bendTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
           } else if (effect.type === 'LumaBands' || effect.type === 'ChromaBands' || effect.type === 'Outline' || effect.type === 'BadAnalog' || effect.type === 'DataMosh') {
             pipeline.push((ctx: DispatchContext) => {
               ctx.signalValues[`${nodeId}.video_out`] = 1.0;

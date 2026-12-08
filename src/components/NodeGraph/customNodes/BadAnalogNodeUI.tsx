@@ -49,6 +49,9 @@ export const BadAnalogNodeUI: React.FC<BadAnalogNodeUIProps> = ({
   const humBarSpeed = effect.humBarSpeed ?? 0.5;
   const noiseSnow = effect.noiseSnow ?? 0.05;
   const lumaSag = effect.lumaSag ?? 0.0;
+  const persistence = effect.persistence ?? 0.0;
+  const interlaceBob = effect.interlaceBob ?? 0.0;
+  const rfGhost = effect.rfGhost ?? 0.0;
 
   return (
     <div
@@ -293,12 +296,48 @@ export const BadAnalogNodeUI: React.FC<BadAnalogNodeUIProps> = ({
               )}
             </>
           )}
+
+          <div className="bad-analog-fader-row">
+            <div className="bad-analog-label-row">
+              <span className="bad-analog-label">Phosphor Afterglow</span>
+              <span className="bad-analog-val">{Math.round(persistence * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              className="bad-analog-range"
+              min="0"
+              max="0.95"
+              step="0.01"
+              value={persistence}
+              onChange={e => handleUpdate({ persistence: parseFloat(e.target.value) })}
+              onDoubleClick={() => handleUpdate({ persistence: 0.0 })}
+              title="Double-click to reset (0% = zero VRAM overhead)"
+            />
+          </div>
         </div>
       )}
 
       {/* Tab 2: Glitches & VHS */}
       {activeTab === 'glitch' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', width: '100%' }}>
+          <div className="bad-analog-fader-row">
+            <div className="bad-analog-label-row">
+              <span className="bad-analog-label">NTSC Chroma Bleed</span>
+              <span className="bad-analog-val">{Math.round(chromaBleed * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              className="bad-analog-range"
+              min="0"
+              max="1.5"
+              step="0.01"
+              value={chromaBleed}
+              onChange={e => handleUpdate({ chromaBleed: parseFloat(e.target.value) })}
+              onDoubleClick={() => handleUpdate({ chromaBleed: 0.35 })}
+              title="Double-click to reset"
+            />
+          </div>
+
           <div className="bad-analog-fader-row">
             <div className="bad-analog-label-row">
               <span className="bad-analog-label">H-Sync Jitter</span>
@@ -313,24 +352,6 @@ export const BadAnalogNodeUI: React.FC<BadAnalogNodeUIProps> = ({
               value={jitter}
               onChange={e => handleUpdate({ jitter: parseFloat(e.target.value) })}
               onDoubleClick={() => handleUpdate({ jitter: 0.08 })}
-              title="Double-click to reset"
-            />
-          </div>
-
-          <div className="bad-analog-fader-row">
-            <div className="bad-analog-label-row">
-              <span className="bad-analog-label">NTSC Chroma Bleed</span>
-              <span className="bad-analog-val">{Math.round(chromaBleed * 100)}%</span>
-            </div>
-            <input
-              type="range"
-              className="bad-analog-range"
-              min="0"
-              max="1"
-              step="0.01"
-              value={chromaBleed}
-              onChange={e => handleUpdate({ chromaBleed: parseFloat(e.target.value) })}
-              onDoubleClick={() => handleUpdate({ chromaBleed: 0.35 })}
               title="Double-click to reset"
             />
           </div>
@@ -439,6 +460,42 @@ export const BadAnalogNodeUI: React.FC<BadAnalogNodeUIProps> = ({
               value={lumaSag}
               onChange={e => handleUpdate({ lumaSag: parseFloat(e.target.value) })}
               onDoubleClick={() => handleUpdate({ lumaSag: 0.0 })}
+              title="Double-click to reset"
+            />
+          </div>
+
+          <div className="bad-analog-fader-row">
+            <div className="bad-analog-label-row">
+              <span className="bad-analog-label">Interlace Bob</span>
+              <span className="bad-analog-val">{Math.round(interlaceBob * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              className="bad-analog-range"
+              min="0"
+              max="1"
+              step="0.01"
+              value={interlaceBob}
+              onChange={e => handleUpdate({ interlaceBob: parseFloat(e.target.value) })}
+              onDoubleClick={() => handleUpdate({ interlaceBob: 0.0 })}
+              title="Double-click to reset"
+            />
+          </div>
+
+          <div className="bad-analog-fader-row">
+            <div className="bad-analog-label-row">
+              <span className="bad-analog-label">RF Ghost Echo</span>
+              <span className="bad-analog-val">{Math.round(rfGhost * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              className="bad-analog-range"
+              min="0"
+              max="1"
+              step="0.01"
+              value={rfGhost}
+              onChange={e => handleUpdate({ rfGhost: parseFloat(e.target.value) })}
+              onDoubleClick={() => handleUpdate({ rfGhost: 0.0 })}
               title="Double-click to reset"
             />
           </div>

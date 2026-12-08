@@ -26,6 +26,9 @@ import {
   ChromaBandsNodeUI,
   GlyphMapNodeUI,
   OutlineNodeUI,
+  RasterSynthNodeUI,
+  TubeYokeNodeUI,
+  CircuitBendNodeUI,
   BadAnalogNodeUI,
   DataMoshNodeUI,
   OpticalSensorNodeUI,
@@ -789,6 +792,30 @@ export function ModuleNode({
               rowCtx={rowCtx}
             />
           )}
+          {moduleType === 'RasterSynth' && (
+            <RasterSynthNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
+          {moduleType === 'TubeYoke' && (
+            <TubeYokeNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
+          {moduleType === 'CircuitBend' && (
+            <CircuitBendNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
           {moduleType === 'BadAnalog' && (
             <BadAnalogNodeUI
               nodeId={nodeId}
@@ -866,6 +893,9 @@ export function ModuleNode({
            moduleType !== 'ChromaBands' &&
            moduleType !== 'GlyphMap' &&
            moduleType !== 'Outline' &&
+           moduleType !== 'RasterSynth' &&
+           moduleType !== 'TubeYoke' &&
+           moduleType !== 'CircuitBend' &&
            moduleType !== 'BadAnalog' &&
            orderedRows.slice(0, visibleRows).map((row, index) => (
               <div
@@ -898,6 +928,9 @@ export function ModuleNode({
            moduleType !== 'ChromaBands' &&
            moduleType !== 'GlyphMap' &&
            moduleType !== 'Outline' &&
+           moduleType !== 'RasterSynth' &&
+           moduleType !== 'TubeYoke' &&
+           moduleType !== 'CircuitBend' &&
            moduleType !== 'BadAnalog' &&
            (hiddenCount > 0 || nodeState.expanded) ? (
             <div className="node-collapse-footer"

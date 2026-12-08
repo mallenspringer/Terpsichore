@@ -1289,6 +1289,136 @@ export interface OpticalSensorEffect {
   threshold: number;// 0..1
 }
 
+// --- RASTER SYNTH (COMPOSITE VIDEO SYNTHESIZER) ---
+export type RasterOscWave = 'sine' | 'tri' | 'saw' | 'square' | 'staircase';
+export type RasterRampMode = 'h_v' | 'radial' | 'diamond' | 'parabolic' | 'bars';
+export type RasterInputMode = 'auto' | 'standalone' | 'fm_mod' | 'sync_bend' | 'colorize' | 'ring_mod';
+export type RasterColorStandard = 'ntsc' | 'pal' | 'rgb_matrix' | 'monochrome';
+
+export interface RasterSynthEffect {
+  id: string;
+  type: 'RasterSynth';
+  name?: string;
+  enabled?: boolean;
+
+  // Routing & Color System
+  inputMode: RasterInputMode;
+  colorStandard: RasterColorStandard;
+
+  // Timing & Sync Manipulation
+  hSyncDetune: number;          // -1..1 (horizontal phase/frequency detune -> barber-pole shear)
+  vSyncDetune: number;          // -1..1 (vertical hold loss -> rolling frame + V-blank bar)
+  vBlankBar: number;            // 0..1 (thickness/darkness of vertical blanking sync bar)
+  syncCrush: number;            // 0..1 (picture luma destabilizes sync separator)
+  lineSlip: number;             // 0..1 (per-scanline horizontal phase jitter)
+  phaseLock: boolean;           // lock oscillator drift to scanline multiples
+  syncResetTrigger?: number;    // timestamp trigger from UI / CV to re-lock phase
+
+  // Ramp & Dual Video-Rate Oscillators
+  rampMode: RasterRampMode;
+  oscAWave: RasterOscWave;
+  oscAFreq: number;             // 0.25..48 cycles
+  oscAAngle: number;            // 0..360 deg
+  oscASpeed: number;            // -4..4 drift rate
+  oscBWave: RasterOscWave;
+  oscBFreq: number;             // 0.25..48 cycles
+  oscBAngle: number;            // 0..360 deg
+  oscBSpeed: number;            // -4..4 drift rate
+  fmAmount: number;             // 0..2 cross-FM & video-FM depth
+  oscMix: number;               // 0..1 Osc A / Osc B blend
+  comparatorThresh: number;     // 0..1 analog keyer threshold (0 = bypass)
+  comparatorSoftness: number;   // 0.01..0.5 comparator edge knee
+
+  // Wavefolder, Composite Subcarrier & Audio Injection
+  wavefold: number;             // 0..3 multi-stage folding gain
+  wavefoldSymmetry: number;     // -1..1 asymmetric bias before fold
+  subcarrierFreq: number;       // 8..96 chroma carrier density
+  colorburstPhase: number;      // -180..180 deg subcarrier hue offset
+  colorburstDrift: number;      // -2..2 subcarrier unlock/rainbow spin
+  crossColor: number;           // 0..1 dot-crawl & luma-to-chroma interference
+  chromaBandwidth: number;      // 0.05..1.0 horizontal chroma sharpness
+  saturation: number;           // 0..2.5 composite chroma gain
+  audioInject: number;          // 0..1 direct audio-into-composite scan modulation
+  wireInject?: number;          // 0..1 VCO voltage mixed directly onto composite RCA wire
+  carrierDetune?: number;       // -1..1 receiver-vs-encoder subcarrier frequency detune
+}
+
+// --- TUBE YOKE (CRT DEFLECTION, RUTT-ETRA & MAGNETIC PURITY) ---
+export type TubeYokeMode = 'yoke_raster' | 'rutt_etra' | 'lissajous';
+
+export interface TubeYokeEffect {
+  id: string;
+  type: 'TubeYoke';
+  name?: string;
+  enabled?: boolean;
+
+  mode: TubeYokeMode;
+
+  // Rutt-Etra 3D Scan Processing
+  ruttDepth: number;            // -2..2 Z-axis luma extrusion depth
+  scanlineCount: number;        // 24..200 discrete phosphor scanlines
+  beamThickness: number;        // 0.3..4.0 ribbon beam width
+  beamIntensity: number;        // 0.3..3.0 phosphor radiance gain
+  pitch: number;                // -75..75 deg 3D camera X tilt
+  yaw: number;                  // -75..75 deg 3D camera Y pan
+  roll: number;                 // -180..180 deg 3D camera Z roll
+  zoom: number;                 // 0.4..2.2 perspective zoom
+  verticalLines: boolean;       // cross-hatch vertical + horizontal scan mesh
+
+  // Electromagnetic Deflection Yoke Coils
+  yokeHSize: number;            // 0.01..1.8 horizontal coil amplitude (<0.2 = H-collapse)
+  yokeVSize: number;            // 0.01..1.8 vertical coil amplitude (<0.2 = V-collapse)
+  yokeRotate: number;           // -180..180 deg physical yoke rotation
+  keystone: number;             // -1..1 trapezoidal coil imbalance
+  pincushion: number;           // -1..1 barrel/pincushion geometry
+  coilCrosstalk: number;        // -1..1 H/V coil winding leakage/skew
+  audioYokeH: number;           // -1.5..1.5 audio waveform into H-deflection coil
+  audioYokeV: number;           // -1.5..1.5 audio waveform into V-deflection coil
+  convergence: number;          // 0..1 RGB electron gun corner misconvergence
+
+  // Magnetic Dipoles & Shadow-Mask Purity
+  magnet1Enabled: boolean;
+  magnet1X: number;             // 0..1 normalized CRT glass X
+  magnet1Y: number;             // 0..1 normalized CRT glass Y
+  magnet1Strength: number;      // -2..2 N/S dipole polarity & field strength
+  magnet1Radius: number;        // 0.08..0.85 magnetic field falloff radius
+  magnet2Enabled: boolean;
+  magnet2X: number;             // 0..1 normalized CRT glass X
+  magnet2Y: number;             // 0..1 normalized CRT glass Y
+  magnet2Strength: number;      // -2..2 N/S dipole polarity & field strength
+  magnet2Radius: number;        // 0.08..0.85 magnetic field falloff radius
+  purityShift: number;          // 0..2 shadow-mask RGB mislanding iridescence
+  degaussStrength: number;      // 0..2 degauss coil shockwave amplitude
+  degaussTrigger?: number;      // timestamp trigger from UI / CV
+}
+
+// --- CIRCUIT BEND (DIRTY VIDEO MIXER & GLITCH BOX) ---
+export interface CircuitBendEffect {
+  id: string;
+  type: 'CircuitBend';
+  name?: string;
+  enabled?: boolean;
+
+  // Dirty Video Mixer (unsynchronized dual-bus passive mix)
+  dirtyMix: number;             // 0..1 Channel A <-> Channel B crossfade
+  syncFight: number;            // 0..1 sync tug-of-war tearing intensity
+  bDriftSpeed: number;          // -2..2 unsynced Channel B vertical roll speed
+  diodeClip: number;            // 0..1 passive diode/resistor threshold clipping
+
+  // Voltage Starve & Analog Enhancer Overdrive
+  voltageStarve: number;        // 0..1 power rail sag, nonlinear crush & dropout
+  enhancerGain: number;         // 0..2 peaking-filter Gibbs edge overshoot
+  cometSmear: number;           // 0..1 Vidicon/op-amp bright highlight comet-tail smear
+
+  // Hardware Bend Switches
+  bendSyncStarve: boolean;
+  bendDcClamp: boolean;
+  bendChromaKill: boolean;
+  bendLumaInvert: boolean;
+  bendBusShort: boolean;
+  bendBurstTrigger?: number;
+}
+
 // --- BAD ANALOG SUITE ---
 export type BadAnalogDisplayMode = 'crt' | 'vector' | 'monochrome' | 'matrix_lcd';
 export type BadAnalogProcessTarget = 'canvas' | 'upstream_bounded';
@@ -1326,6 +1456,9 @@ export interface BadAnalogEffect {
   humBarSpeed: number;        // -2..2 (vertical drift rate)
   noiseSnow: number;          // 0..1 (RF static/luma noise)
   lumaSag: number;            // 0..1 (voltage drop/bloom on bright flashes)
+  persistence?: number;       // 0..0.95 (phosphor afterglow trail, lazy-allocated)
+  interlaceBob?: number;      // 0..1 (480i odd/even field bob)
+  rfGhost?: number;           // 0..1 (RF antenna multipath echo reflections)
 }
 
 // --- DATAMOSH MODULE ---
@@ -1416,7 +1549,7 @@ export type AnyEffect =
   | SignalMathEffect | SampleAndHoldEffect | StepSequencerEffect | PixelProcessorEffect
   | AudioSourceEffect | OscilloscopeEffect | SpectralSplitterEffect | WaterfallSpectrogramEffect | AudioTransformerEffect | AudioModulatorEffect | AudioGateEffect | AudioToCVEffect
   | SpeechEnvelopeTrackerEffect | VocalPitchTrackerEffect | VowelFormantTrackerEffect | SpokenWordVisualizerEffect | PoetrySequencerEffect | BlackoutPoetryEffect
-  | CanvasBackgroundEffect | ParticleCloudEffect | ColorPaletteEffect | GrassFieldEffect | ArabesqueEffect | TextMakerEffect | LumaBandsEffect | ChromaBandsEffect | GlyphMapEffect | OutlineEffect | OpticalSensorEffect | BadAnalogEffect | DataMoshEffect | FeedbackProEffect
+  | CanvasBackgroundEffect | ParticleCloudEffect | ColorPaletteEffect | GrassFieldEffect | ArabesqueEffect | TextMakerEffect | LumaBandsEffect | ChromaBandsEffect | GlyphMapEffect | OutlineEffect | OpticalSensorEffect | RasterSynthEffect | TubeYokeEffect | CircuitBendEffect | BadAnalogEffect | DataMoshEffect | FeedbackProEffect
   | ShapeGeneratorSource | VideoURLSource | VideoFileSource | WebcamCaptureSource | NoiseVideoSource | ColorNoiseSource
   | AudioInputSource | AudioFileSource | SystemAudioSource | ImageLoaderSource | ImageFileSource | ImageCueSource | TextCueSource;
 
@@ -1427,7 +1560,7 @@ export type EffectType =
   | 'KeyMixer' | 'VideoMath' | 'UVDisplace'
   | 'LogicGate' | 'TriggeredGate' | 'Pattern' | 'Kaleidoscope' | 'SignalMath' | 'SampleAndHold' | 'StepSequencer' | 'AudioSource' | 'Oscilloscope' | 'SpectralSplitter' | 'WaterfallSpectrogram' | 'PixelProcessor' | 'AudioTransformer' | 'AudioModulator' | 'AudioGate' | 'AudioToCV'
   | 'SpeechEnvelopeTracker' | 'VocalPitchTracker' | 'VowelFormantTracker' | 'SpokenWordVisualizer' | 'PoetrySequencer' | 'BlackoutPoetry'
-  | 'CanvasBackground' | 'ParticleCloud' | 'ColorPalette' | 'GrassField' | 'Arabesque' | 'TextMaker' | 'LumaBands' | 'ChromaBands' | 'GlyphMap' | 'Outline' | 'OpticalSensor' | 'BadAnalog' | 'DataMosh' | 'FeedbackPro'
+  | 'CanvasBackground' | 'ParticleCloud' | 'ColorPalette' | 'GrassField' | 'Arabesque' | 'TextMaker' | 'LumaBands' | 'ChromaBands' | 'GlyphMap' | 'Outline' | 'OpticalSensor' | 'RasterSynth' | 'TubeYoke' | 'CircuitBend' | 'BadAnalog' | 'DataMosh' | 'FeedbackPro'
   | 'ShapeGenerator' | 'VideoURL' | 'VideoFile' | 'WebcamCapture' | 'NoiseSource' | 'ColorNoise' | 'AudioInput' | 'AudioFile' | 'SystemAudio' | 'ImageLoader' | 'ImageFile' | 'ImageCue' | 'TextCue';
 
 export type GraphNode = AnyEffect;

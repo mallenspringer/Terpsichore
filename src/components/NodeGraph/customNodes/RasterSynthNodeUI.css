@@ -1,0 +1,179 @@
+.raster-synth-node-ui {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 6px 8px 6px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-size: 11px;
+  color: #e0e0e0;
+  overflow: hidden;
+}
+
+.raster-synth-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.raster-synth-badge {
+  font-size: 9px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  flex-shrink: 0;
+}
+
+.raster-synth-reset-btn {
+  background: #1b2228;
+  color: #7ee8fa;
+  border: 1px solid #2b4c5e;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 600;
+  padding: 2px 6px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.12s;
+}
+
+.raster-synth-reset-btn:hover {
+  background: #233542;
+  border-color: #4dc9e6;
+  color: #fff;
+}
+
+.raster-synth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.raster-synth-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.raster-synth-label {
+  font-size: 10px;
+  color: #888;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  user-select: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.raster-synth-val {
+  font-size: 10px;
+  color: #00d4ff;
+  font-family: monospace;
+  font-weight: 600;
+  user-select: none;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.raster-synth-select {
+  width: 100%;
+  box-sizing: border-box;
+  background: #181818;
+  color: #f0f0f0;
+  border: 1px solid #333;
+  border-radius: 3px;
+  padding: 3px 6px;
+  font-size: 11px;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.12s;
+}
+
+.raster-synth-select:hover {
+  border-color: #555;
+}
+
+.raster-synth-select:focus {
+  border-color: #00a8ff;
+}
+
+.raster-synth-tabs {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  border-bottom: 1px solid #2a2a2a;
+  padding-bottom: 4px;
+  margin-top: 2px;
+}
+
+.raster-synth-tab-btn {
+  flex: 1;
+  border: 1px solid #333;
+  border-radius: 3px;
+  padding: 3px 0;
+  font-size: 10px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.12s;
+  box-sizing: border-box;
+}
+
+.raster-synth-tab-btn.active {
+  background: #1d2f3b;
+  color: #7ee8fa;
+  border-color: #3a7ca5;
+  font-weight: 700;
+}
+
+.raster-synth-tab-btn:not(.active) {
+  background: #161616;
+  color: #777;
+}
+
+.raster-synth-tab-btn:not(.active):hover {
+  background: #202020;
+  color: #aaa;
+}
+
+.raster-synth-fader-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
+.raster-synth-range {
+  width: 100%;
+  height: 4px;
+  cursor: pointer;
+  accent-color: #00d4ff;
+}
+
+.raster-synth-check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: #ccc;
+  cursor: pointer;
+  user-select: none;
+}
+
+.raster-synth-split-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  width: 100%;
+}

@@ -5,8 +5,9 @@ export const OUTPUT_ID = '__output__';
 
 const SINGLE_INPUT_SIGNAL_TYPES = new Set(['video', 'text', 'palette', 'generic']);
 const MIXER_PORTS = ['v1_in', 'v2_in', 'v3_in', 'v4_in'];
-const MULTI_INPUT_VIDEO_TYPES = new Set(['VideoMixer', 'KeyMixer', 'VideoMath', 'UVDisplace']);
+const MULTI_INPUT_VIDEO_TYPES = new Set(['VideoMixer', 'KeyMixer', 'VideoMath', 'UVDisplace', 'CircuitBend']);
 const DUAL_TEXT_VIDEO_GEN_TYPES = new Set(['TextMaker', 'BlackoutPoetry']);
+const DUAL_VIDEO_GEN_PROCESSOR_TYPES = new Set(['RasterSynth', 'TubeYoke']);
 const FEEDBACK_CAPABLE_TYPES = new Set(['FeedbackPro', 'DataMosh']);
 
 export interface NodeMeta {
@@ -375,7 +376,7 @@ export function autoWireNewNode(
 
   // 3. Case B: A VideoMixer ALREADY exists on this layer
   if (existingMixer) {
-    if (isVideoGeneratorType(newNode.type)) {
+    if (isVideoGeneratorType(newNode.type) || DUAL_VIDEO_GEN_PROCESSOR_TYPES.has(newNode.type)) {
       // Auto-patch ONLY into the first open v1_in..v4_in slot; NEVER touch __output__!
       const openSlot = MIXER_PORTS.find(slot => !hasIncomingOn(existingMixer.id, slot));
       const fromPort = getPrimaryOutput(newNode.type);

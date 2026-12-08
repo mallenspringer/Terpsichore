@@ -1,0 +1,236 @@
+.tube-yoke-node-ui {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 6px 8px 6px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-size: 11px;
+  color: #e0e0e0;
+  overflow: hidden;
+}
+
+.tube-yoke-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.tube-yoke-badge {
+  font-size: 9px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  flex-shrink: 0;
+}
+
+.tube-yoke-degauss-btn {
+  background: #2b1d33;
+  color: #e89dff;
+  border: 1px solid #63347a;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 600;
+  padding: 2px 7px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.12s;
+}
+
+.tube-yoke-degauss-btn:hover {
+  background: #40274d;
+  border-color: #b46be0;
+  color: #fff;
+}
+
+.tube-yoke-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.tube-yoke-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.tube-yoke-label {
+  font-size: 10px;
+  color: #888;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  user-select: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tube-yoke-val {
+  font-size: 10px;
+  color: #d98cff;
+  font-family: monospace;
+  font-weight: 600;
+  user-select: none;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.tube-yoke-select {
+  width: 100%;
+  box-sizing: border-box;
+  background: #181818;
+  color: #f0f0f0;
+  border: 1px solid #333;
+  border-radius: 3px;
+  padding: 3px 6px;
+  font-size: 11px;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.12s;
+}
+
+.tube-yoke-select:hover {
+  border-color: #555;
+}
+
+.tube-yoke-select:focus {
+  border-color: #b46be0;
+}
+
+.tube-yoke-tabs {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  border-bottom: 1px solid #2a2a2a;
+  padding-bottom: 4px;
+  margin-top: 2px;
+}
+
+.tube-yoke-tab-btn {
+  flex: 1;
+  border: 1px solid #333;
+  border-radius: 3px;
+  padding: 3px 0;
+  font-size: 9.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.12s;
+  box-sizing: border-box;
+}
+
+.tube-yoke-tab-btn.active {
+  background: #2f1f3a;
+  color: #e89dff;
+  border-color: #8048a3;
+  font-weight: 700;
+}
+
+.tube-yoke-tab-btn:not(.active) {
+  background: #161616;
+  color: #777;
+}
+
+.tube-yoke-tab-btn:not(.active):hover {
+  background: #202020;
+  color: #aaa;
+}
+
+.tube-yoke-fader-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
+.tube-yoke-range {
+  width: 100%;
+  height: 4px;
+  cursor: pointer;
+  accent-color: #d98cff;
+}
+
+.tube-yoke-check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: #ccc;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tube-yoke-magnet-pad {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: radial-gradient(circle at 50% 50%, #1d2229 0%, #0b0d10 85%, #050608 100%);
+  border: 1px solid #3a3f4a;
+  border-radius: 10px;
+  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.tube-yoke-magnet-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 25% 25%;
+  pointer-events: none;
+}
+
+.tube-yoke-magnet-ring {
+  position: absolute;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+}
+
+.tube-yoke-magnet-handle {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 800;
+  color: #fff;
+  border: 1.5px solid #fff;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.8);
+  cursor: grab;
+  user-select: none;
+}
+
+.tube-yoke-magnet-handle:active {
+  cursor: grabbing;
+}
+
+.tube-yoke-magnet-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid #262626;
+  border-radius: 4px;
+}

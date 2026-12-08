@@ -30,7 +30,10 @@ const MODULE_PARAMS: Record<string, string[]> = {
   ImageCue: ['dirPlaybackSpeed', 'bankPlaybackSpeed', 'triggerThreshold', 'transitionDuration', 'objectFit'],
   TextCue: ['bankPlaybackSpeed', 'triggerThreshold'],
   TextMaker: ['fontSize', 'shadowAmount', 'extrudeAmount', 'glowAmount', 'posX', 'posY', 'scrollSpeed', 'colorCycleSpeed', 'transitionDuration', 'pixelateAmount', 'chromaBleedAmount', 'scanlinesAmount', 'jitterAmount', 'noiseAmount'],
-  BadAnalog: ['curvature', 'vignette', 'scanlines', 'phosphorMask', 'chromaBleed', 'jitter', 'vhsTracking', 'headSwitching', 'humBar', 'noiseSnow', 'lumaSag', 'vectorGlow', 'vectorIntensity'],
+  RasterSynth: ['hSyncDetune', 'vSyncDetune', 'vBlankBar', 'syncCrush', 'lineSlip', 'oscAFreq', 'oscAAngle', 'oscASpeed', 'oscBFreq', 'oscBAngle', 'oscBSpeed', 'fmAmount', 'oscMix', 'comparatorThresh', 'wavefold', 'wavefoldSymmetry', 'subcarrierFreq', 'colorburstPhase', 'colorburstDrift', 'crossColor', 'chromaBandwidth', 'saturation', 'audioInject', 'wireInject', 'carrierDetune'],
+  TubeYoke: ['ruttDepth', 'scanlineCount', 'beamThickness', 'beamIntensity', 'pitch', 'yaw', 'roll', 'zoom', 'yokeHSize', 'yokeVSize', 'yokeRotate', 'keystone', 'pincushion', 'coilCrosstalk', 'audioYokeH', 'audioYokeV', 'convergence', 'magnet1X', 'magnet1Y', 'magnet1Strength', 'magnet1Radius', 'magnet2X', 'magnet2Y', 'magnet2Strength', 'magnet2Radius', 'purityShift', 'degaussStrength'],
+  CircuitBend: ['dirtyMix', 'syncFight', 'bDriftSpeed', 'diodeClip', 'voltageStarve', 'enhancerGain', 'cometSmear'],
+  BadAnalog: ['curvature', 'vignette', 'scanlines', 'phosphorMask', 'chromaBleed', 'jitter', 'vhsTracking', 'headSwitching', 'humBar', 'noiseSnow', 'lumaSag', 'vectorGlow', 'vectorIntensity', 'persistence', 'interlaceBob', 'rfGhost'],
   
   // Effects / Utilities / Modulators
   LFO: ['frequency', 'amplitude', 'offset', 'bipolar'],
