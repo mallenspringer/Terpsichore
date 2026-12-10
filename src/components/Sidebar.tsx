@@ -19,6 +19,7 @@ import {
   CategoryBankConfig,
   BankConfig,
   ModuleEntry,
+  filterModules,
   loadBankConfig,
   saveBankConfig
 } from './ModuleCatalog/moduleRegistry';
@@ -294,6 +295,22 @@ export function Sidebar({ activeLayerId, onSelectLayer, onOpenMidiModal, onOpenS
   const [bankConfig, setBankConfig] = useState<BankConfig>(loadBankConfig);
   const [isCatalogOpen, setCatalogOpen] = useState(false);
   const [catalogInitialCategory, setCatalogInitialCategory] = useState<CategoryType | 'All'>('All');
+  const [bankSearch, setBankSearch] = useState('');
+
+  const clearBankFilters = () => {
+    setBankSearch('');
+  };
+
+  const togglePinInBank = (mod: ModuleEntry, e: React.MouseEvent) => {
+    e.stopPropagation();
+    updateCategoryBank(mod.category, prev => {
+      const exists = prev.order.includes(mod.id);
+      return {
+        ...prev,
+        order: exists ? prev.order.filter(id => id !== mod.id) : [...prev.order, mod.id]
+      };
+    });
+  };
 
   // Keep bank in sync with project imports or cross-tab updates
   useEffect(() => {
@@ -1177,20 +1194,115 @@ export function Sidebar({ activeLayerId, onSelectLayer, onOpenMidiModal, onOpenS
 
       {/* ── Section C: Module Bank ── */}
       <SbSection title="Module Bank" className="bank">
-        <div className="bank-master-browse-bar">
-          <button
-            className="bank-browse-catalog-btn"
-            onClick={() => {
-              setCatalogInitialCategory('All');
-              setCatalogOpen(true);
-            }}
-          >
-            <span>📚</span>
-            <span>Browse All Modules ({ALL_MODULES.length})</span>
-          </button>
+        <div className="bank-discovery-toolbar">
+          <div className="bank-search-row">
+            <div className="bank-search-input-wrap">
+              <span className="bank-search-icon">🔍</span>
+              <input
+                type="text"
+                className="bank-search-input"
+                placeholder="Search modules..."
+                value={bankSearch}
+                onChange={e => setBankSearch(e.target.value)}
+              />
+              {bankSearch && (
+                <button
+                  type="button"
+                  className="bank-search-clear"
+                  onClick={() => setBankSearch('')}
+                  title="Clear search"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            <button
+              className="bank-browse-catalog-btn"
+              onClick={() => {
+                setCatalogInitialCategory('All');
+                setCatalogOpen(true);
+              }}
+              title="Open Master Module Catalog"
+            >
+              <span>📚</span>
+              <span>All ({ALL_MODULES.length})</span>
+            </button>
+          </div>
         </div>
 
-        {CATEGORIES.map(cat => {
+        {bankSearch.trim().length > 0 ? (() => {
+          const filtered = filterModules(ALL_MODULES, {
+            query: bankSearch,
+          });
+          const pinnedSet = new Set<string>();
+          for (const c of CATEGORIES) {
+            (bankConfig[c]?.order || []).forEach(id => pinnedSet.add(id));
+          }
+          return (
+            <div className="bank-discovery-results">
+              <div className="bank-discovery-meta">
+                <span>{filtered.length} matching module{filtered.length === 1 ? '' : 's'}</span>
+                <div className="bank-discovery-actions">
+                  <button
+                    type="button"
+                    className="bank-meta-btn"
+                    onClick={clearBankFilters}
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+
+              {filtered.length === 0 ? (
+                <div className="bank-empty-notice">
+                  No modules match those filters.
+                </div>
+              ) : (
+                <div className="bank-icon-grid">
+                  {filtered.map(mod => {
+                    const isPinned = pinnedSet.has(mod.id);
+                    const catColor = CATEGORY_COLORS[mod.category];
+                    return (
+                      <div
+                        key={mod.id}
+                        className="bank-icon bank-icon-discovery"
+                        draggable
+                        onDragStart={e => handleModuleDragStart(e, mod)}
+                        onClick={() => handleAddModuleToLayer(mod)}
+                        onContextMenu={e => handleModuleRightClick(e, mod)}
+                        title={`${mod.label} (${mod.category}) — ${mod.tooltip}`}
+                      >
+                        <span
+                          className="bank-icon-cat-dot"
+                          style={{ backgroundColor: catColor }}
+                          title={mod.category}
+                        />
+                        <button
+                          type="button"
+                          className={`bank-icon-pin-btn ${isPinned ? 'pinned' : ''}`}
+                          onClick={e => togglePinInBank(mod, e)}
+                          title={isPinned ? 'Pinned in Bank (click to unpin)' : 'Pin to Bank'}
+                        >
+                          {isPinned ? '★' : '☆'}
+                        </button>
+                        {mod.glyph === 'RGB_STRIPES' ? (
+                          <div className="icon-glyph rgb-stripes-icon">
+                            <div className="stripe red" />
+                            <div className="stripe green" />
+                            <div className="stripe blue" />
+                          </div>
+                        ) : (
+                          <span className="icon-glyph">{mod.glyph}</span>
+                        )}
+                        <span className="icon-label">{mod.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })() : CATEGORIES.map(cat => {
           const config = bankConfig[cat] || { order: [], sort: 'custom', collapsed: false };
           const moduleMap = new Map(ALL_MODULES.map(m => [m.id, m]));
           const pinnedMods = config.order

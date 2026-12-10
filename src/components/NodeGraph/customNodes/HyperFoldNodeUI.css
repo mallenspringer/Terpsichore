@@ -1,0 +1,168 @@
+.hyperfold-ui {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  font-size: 11px;
+  color: #d8e2ef;
+}
+
+.hyperfold-header-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hyperfold-btn-group {
+  display: flex;
+  gap: 3px;
+}
+
+.hyperfold-btn {
+  background: #1b2230;
+  border: 1px solid #2e3b52;
+  color: #d8e2ef;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.hyperfold-btn:hover {
+  background: #273247;
+  border-color: #a855f7;
+}
+
+.hyperfold-btn.active {
+  background: #a855f733;
+  border-color: #a855f7;
+  color: #c084fc;
+}
+
+.hyperfold-badges {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.hyperfold-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  letter-spacing: 0.4px;
+}
+
+.hyperfold-badge.video {
+  background: #f5c51822;
+  color: #f5c518;
+  border: 1px solid #f5c51855;
+}
+
+.hyperfold-badge.pal {
+  background: #f58c1822;
+  color: #f58c18;
+  border: 1px solid #f58c1855;
+}
+
+.hyperfold-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid #263042;
+  padding-bottom: 4px;
+}
+
+.hyperfold-tab {
+  flex: 1;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #8b9bb4;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.hyperfold-tab.active {
+  background: #241c38;
+  border-color: #a855f766;
+  color: #c084fc;
+}
+
+.hyperfold-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hyperfold-fader-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hyperfold-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.hyperfold-label {
+  color: #9cb0c9;
+  font-size: 10px;
+}
+
+.hyperfold-val {
+  color: #e4eefb;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hyperfold-range {
+  width: 100%;
+  accent-color: #a855f7;
+  cursor: pointer;
+}
+
+.hyperfold-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hyperfold-select {
+  width: 100%;
+  background: #131822;
+  border: 1px solid #2c384d;
+  color: #e4eefb;
+  border-radius: 4px;
+  padding: 3px 5px;
+  font-size: 10px;
+}
+
+.hyperfold-outline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.hyperfold-check-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: #9cb0c9;
+  cursor: pointer;
+}
+
+.hyperfold-color-picker {
+  width: 24px;
+  height: 18px;
+  border: 1px solid #2c384d;
+  border-radius: 3px;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}

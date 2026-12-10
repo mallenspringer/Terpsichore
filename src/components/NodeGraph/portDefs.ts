@@ -1,6 +1,6 @@
 import { SensorZoneConfig } from '../../state/types';
 
-export type SignalType = 'video' | 'modulation' | 'trigger' | 'audio' | 'red' | 'green' | 'blue' | 'midi' | 'generic' | 'trajectory' | 'pitchHz' | 'palette' | 'text';
+export type SignalType = 'video' | 'modulation' | 'trigger' | 'audio' | 'red' | 'green' | 'blue' | 'midi' | 'generic' | 'trajectory' | 'pitchHz' | 'palette' | 'text' | 'geometry';
 
 export interface PortDef {
   id: string;
@@ -651,6 +651,114 @@ export const PORT_DEFS: Record<string, PortDef[]> = {
     { id: 'video_out',    label: 'Video Out',    direction: 'out', signalType: 'video',      priority: 0 },
     { id: 'matte_out',    label: 'Matte Out',    direction: 'out', signalType: 'video',      priority: 1 },
   ],
+  GeoLoom: [
+    { id: 'geom_in',    label: 'Geom In',   direction: 'in',  signalType: 'geometry',   priority: 0 },
+    { id: 'video_in',   label: 'Video In',  direction: 'in',  signalType: 'video',      priority: 1 },
+    { id: 'audio_in',   label: 'Audio In',  direction: 'in',  signalType: 'audio',      priority: 2 },
+    { id: 'palette_in', label: 'Palette',   direction: 'in',  signalType: 'palette',    priority: 3 },
+    { id: 'speed_cv',   label: 'Speed CV',  direction: 'in',  signalType: 'modulation', priority: 4 },
+    { id: 'width_cv',   label: 'Width CV',  direction: 'in',  signalType: 'modulation', priority: 5 },
+    { id: 'seed_cv',    label: 'Seed CV',   direction: 'in',  signalType: 'modulation', priority: 6 },
+    { id: 'grow_trig',  label: 'Grow Trig', direction: 'in',  signalType: 'trigger',    priority: 7 },
+    { id: 'clear_trig', label: 'Clear',     direction: 'in',  signalType: 'trigger',    priority: 8 },
+    { id: 'video_out',  label: 'Video Out', direction: 'out', signalType: 'video',      priority: 0 },
+    { id: 'geom_out',   label: 'Geom Out',  direction: 'out', signalType: 'geometry',   priority: 1 },
+    { id: 'matte_out',  label: 'Matte Out', direction: 'out', signalType: 'video',      priority: 2 },
+  ],
+  LatticeLoom: [
+    { id: 'geom_in',    label: 'Geom In',   direction: 'in',  signalType: 'geometry',   priority: 0 },
+    { id: 'video_in',   label: 'Video In',  direction: 'in',  signalType: 'video',      priority: 1 },
+    { id: 'audio_in',   label: 'Audio In',  direction: 'in',  signalType: 'audio',      priority: 2 },
+    { id: 'palette_in', label: 'Palette',   direction: 'in',  signalType: 'palette',    priority: 3 },
+    { id: 'speed_cv',   label: 'Speed CV',  direction: 'in',  signalType: 'modulation', priority: 4 },
+    { id: 'scale_cv',   label: 'Scale CV',  direction: 'in',  signalType: 'modulation', priority: 5 },
+    { id: 'angle_cv',   label: 'Angle CV',  direction: 'in',  signalType: 'modulation', priority: 6, bipolar: true },
+    { id: 'width_cv',   label: 'Width CV',  direction: 'in',  signalType: 'modulation', priority: 7 },
+    { id: 'step_trig',  label: 'Step Trig', direction: 'in',  signalType: 'trigger',    priority: 8 },
+    { id: 'clear_trig', label: 'Clear',     direction: 'in',  signalType: 'trigger',    priority: 9 },
+    { id: 'video_out',  label: 'Video Out', direction: 'out', signalType: 'video',      priority: 0 },
+    { id: 'geom_out',   label: 'Geom Out',  direction: 'out', signalType: 'geometry',   priority: 1 },
+    { id: 'matte_out',  label: 'Matte Out', direction: 'out', signalType: 'video',      priority: 2 },
+  ],
+  HyperFold: [
+    { id: 'video_in',   label: 'Video In',   direction: 'in',  signalType: 'video',      priority: 0 },
+    { id: 'audio_in',   label: 'Audio In',   direction: 'in',  signalType: 'audio',      priority: 1 },
+    { id: 'palette_in', label: 'Palette',    direction: 'in',  signalType: 'palette',    priority: 2 },
+    { id: 'zoom_cv',    label: 'Zoom CV',    direction: 'in',  signalType: 'modulation', priority: 3, bipolar: true },
+    { id: 'fold_cv',    label: 'Fold CV',    direction: 'in',  signalType: 'modulation', priority: 4, bipolar: true },
+    { id: 'morph_cv',   label: 'Morph CV',   direction: 'in',  signalType: 'modulation', priority: 5 },
+    { id: 'rot_cv',     label: 'Rot CV',     direction: 'in',  signalType: 'modulation', priority: 6, bipolar: true },
+    { id: 'shift_cv',   label: 'Shift CV',   direction: 'in',  signalType: 'modulation', priority: 7 },
+    { id: 'pulse_trig', label: 'Pulse Trig', direction: 'in',  signalType: 'trigger',    priority: 8 },
+    { id: 'reset_trig', label: 'Reset',      direction: 'in',  signalType: 'trigger',    priority: 9 },
+    { id: 'video_out',  label: 'Video Out',  direction: 'out', signalType: 'video',      priority: 0 },
+    { id: 'matte_out',  label: 'Matte Out',  direction: 'out', signalType: 'video',      priority: 1 },
+  ],
+  PixelEcology: [
+    { id: 'video_in',    label: 'Video In',    direction: 'in',  signalType: 'video',      priority: 0 },
+    { id: 'audio_in',    label: 'Audio In',    direction: 'in',  signalType: 'audio',      priority: 1 },
+    { id: 'palette_in',  label: 'Palette',     direction: 'in',  signalType: 'palette',    priority: 2 },
+    { id: 'speed_cv',    label: 'Speed CV',    direction: 'in',  signalType: 'modulation', priority: 3 },
+    { id: 'emit_cv',     label: 'Emit CV',     direction: 'in',  signalType: 'modulation', priority: 4 },
+    { id: 'mutate_cv',   label: 'Mutate CV',   direction: 'in',  signalType: 'modulation', priority: 5 },
+    { id: 'seed_trig',   label: 'Seed Trig',   direction: 'in',  signalType: 'trigger',    priority: 6 },
+    { id: 'mutate_trig', label: 'Mutate Trig', direction: 'in',  signalType: 'trigger',    priority: 7 },
+    { id: 'clear_trig',  label: 'Clear',       direction: 'in',  signalType: 'trigger',    priority: 8 },
+    { id: 'video_out',   label: 'Video Out',   direction: 'out', signalType: 'video',      priority: 0 },
+    { id: 'matte_out',   label: 'Matte Out',   direction: 'out', signalType: 'video',      priority: 1 },
+  ],
+  WaveTank: [
+    { id: 'video_in',   label: 'Video In',   direction: 'in',  signalType: 'video',      priority: 0 },
+    { id: 'audio_in',   label: 'Audio In',   direction: 'in',  signalType: 'audio',      priority: 1 },
+    { id: 'palette_in', label: 'Palette',    direction: 'in',  signalType: 'palette',    priority: 2 },
+    { id: 'freq_cv',    label: 'Freq CV',    direction: 'in',  signalType: 'modulation', priority: 3 },
+    { id: 'damp_cv',    label: 'Damp CV',    direction: 'in',  signalType: 'modulation', priority: 4 },
+    { id: 'amp_cv',     label: 'Amp CV',     direction: 'in',  signalType: 'modulation', priority: 5 },
+    { id: 'mode_cv',    label: 'Mode CV',    direction: 'in',  signalType: 'modulation', priority: 6 },
+    { id: 'drop_trig',  label: 'Drop Trig',  direction: 'in',  signalType: 'trigger',    priority: 7 },
+    { id: 'clear_trig', label: 'Clear',      direction: 'in',  signalType: 'trigger',    priority: 8 },
+    { id: 'video_out',  label: 'Video Out',  direction: 'out', signalType: 'video',      priority: 0 },
+    { id: 'matte_out',  label: 'Matte Out',  direction: 'out', signalType: 'video',      priority: 1 },
+  ],
+  TuringLab: [
+    { id: 'video_in',   label: 'Video In',   direction: 'in',  signalType: 'video',      priority: 0 },
+    { id: 'audio_in',   label: 'Audio In',   direction: 'in',  signalType: 'audio',      priority: 1 },
+    { id: 'palette_in', label: 'Palette',    direction: 'in',  signalType: 'palette',    priority: 2 },
+    { id: 'feed_cv',    label: 'Feed CV',    direction: 'in',  signalType: 'modulation', priority: 3, bipolar: true },
+    { id: 'kill_cv',    label: 'Kill CV',    direction: 'in',  signalType: 'modulation', priority: 4, bipolar: true },
+    { id: 'aniso_cv',   label: 'Aniso CV',   direction: 'in',  signalType: 'modulation', priority: 5 },
+    { id: 'angle_cv',   label: 'Angle CV',   direction: 'in',  signalType: 'modulation', priority: 6, bipolar: true },
+    { id: 'seed_trig',  label: 'Seed Trig',  direction: 'in',  signalType: 'trigger',    priority: 7 },
+    { id: 'clear_trig', label: 'Clear',      direction: 'in',  signalType: 'trigger',    priority: 8 },
+    { id: 'video_out',  label: 'Video Out',  direction: 'out', signalType: 'video',      priority: 0 },
+    { id: 'matte_out',  label: 'Matte Out',  direction: 'out', signalType: 'video',      priority: 1 },
+  ],
+  OpArtEngine: [
+    { id: 'video_in',    label: 'Video In',   direction: 'in',  signalType: 'video',      priority: 0 },
+    { id: 'audio_in',    label: 'Audio In',   direction: 'in',  signalType: 'audio',      priority: 1 },
+    { id: 'palette_in',  label: 'Palette',    direction: 'in',  signalType: 'palette',    priority: 2 },
+    { id: 'freq_cv',     label: 'Freq CV',    direction: 'in',  signalType: 'modulation', priority: 3 },
+    { id: 'angle_cv',    label: 'Angle CV',   direction: 'in',  signalType: 'modulation', priority: 4 },
+    { id: 'warp_cv',     label: 'Warp CV',    direction: 'in',  signalType: 'modulation', priority: 5 },
+    { id: 'phase_cv',    label: 'Phase CV',   direction: 'in',  signalType: 'modulation', priority: 6 },
+    { id: 'step_trig',   label: 'Step Trig',  direction: 'in',  signalType: 'trigger',    priority: 7 },
+    { id: 'invert_trig', label: 'Invert',     direction: 'in',  signalType: 'trigger',    priority: 8 },
+    { id: 'video_out',   label: 'Video Out',  direction: 'out', signalType: 'video',      priority: 0 },
+    { id: 'matte_out',   label: 'Matte Out',  direction: 'out', signalType: 'video',      priority: 1 },
+  ],
+  TopoStream: [
+    { id: 'video_in',     label: 'Video In',    direction: 'in',  signalType: 'video',      priority: 0 },
+    { id: 'audio_in',     label: 'Audio In',    direction: 'in',  signalType: 'audio',      priority: 1 },
+    { id: 'palette_in',   label: 'Palette',     direction: 'in',  signalType: 'palette',    priority: 2 },
+    { id: 'curl_cv',      label: 'Curl CV',     direction: 'in',  signalType: 'modulation', priority: 3 },
+    { id: 'scale_cv',     label: 'Scale CV',    direction: 'in',  signalType: 'modulation', priority: 4 },
+    { id: 'speed_cv',     label: 'Speed CV',    direction: 'in',  signalType: 'modulation', priority: 5 },
+    { id: 'contour_cv',   label: 'Contour CV',  direction: 'in',  signalType: 'modulation', priority: 6 },
+    { id: 'reseed_trig',  label: 'Reseed',      direction: 'in',  signalType: 'trigger',    priority: 7 },
+    { id: 'pulse_trig',   label: 'Pulse',       direction: 'in',  signalType: 'trigger',    priority: 8 },
+    { id: 'video_out',    label: 'Video Out',   direction: 'out', signalType: 'video',      priority: 0 },
+    { id: 'matte_out',    label: 'Matte Out',   direction: 'out', signalType: 'video',      priority: 1 },
+  ],
   BadAnalog: [
     { id: 'video_in',      label: 'Video In',    direction: 'in',  signalType: 'video',      priority: 0, alwaysShow: true },
     { id: 'mask_in',       label: 'Mask In',     direction: 'in',  signalType: 'video',      priority: 1 },
@@ -731,6 +839,7 @@ export const SIGNAL_COLORS: Record<SignalType, string> = {
   generic:    '#888888', // Gray
   pitchHz:    '#dc143c', // Crimson
   text:       '#a3e635', // Lime Green (Text Data Bus)
+  geometry:   '#00e5a0', // Emerald-Cyan (Geometry Sync Bus)
 };
 
 export const SOURCE_WIRE_COLOR: Record<string, string> = {
@@ -880,6 +989,8 @@ const SHORT_LABELS: Record<string, string> = {
   color_cv: 'ColCV',
   wipe_trig: 'Wipe',
   matte_out: 'Matte',
+  geom_in: 'G-In',
+  geom_out: 'G-Out',
 };
 
 export function getShortLabel(portId: string, fullLabel: string): string {
@@ -914,6 +1025,14 @@ export const MODULE_DISPLAY_NAMES: Record<string, string> = {
   TubeYoke: 'Tube Yoke',
   CircuitBend: 'Circuit Bend',
   BadAnalog: 'Bad Analog',
+  GeoLoom: 'Geo Loom',
+  LatticeLoom: 'Lattice Loom',
+  HyperFold: 'Hyper Fold',
+  PixelEcology: 'Pixel Ecology',
+  WaveTank: 'Wave Tank',
+  TuringLab: 'Turing Lab',
+  OpArtEngine: 'Op-Art Engine',
+  TopoStream: 'Topo Stream',
   DataMosh: 'Data Mosh',
   FeedbackPro: 'Feedback Pro',
   OpticalSensor: 'Optical Sensor',

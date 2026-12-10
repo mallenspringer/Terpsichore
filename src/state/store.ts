@@ -327,7 +327,7 @@ export const useEngineStore = create<StoreState>((set) => ({
         return true;
       });
 
-      if (newEdge.signalType === 'video' || newEdge.signalType === 'text') {
+      if (newEdge.signalType === 'video' || newEdge.signalType === 'text' || newEdge.signalType === 'geometry') {
         const nodeTypeById = new Map<string, string>();
         for (const n of getAllLayerNodes(layer)) {
           nodeTypeById.set(n.id, n.type);

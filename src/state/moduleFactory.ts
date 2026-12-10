@@ -1,5 +1,7 @@
 import { AnySource, AnyEffect, GlyphTemplatePack } from './types';
 import { DATAMOSH_DEFAULTS } from '../utils/dataMoshUtils';
+import { getPixelEcologyPreset } from '../renderer/pixelEcologyPresets';
+import { TURING_LAB_PRESETS } from '../renderer/shaders/TuringLab';
 
 export function isKnownSourceType(type: string): boolean {
   if (!type) return false;
@@ -90,6 +92,20 @@ export function isKnownEffectType(type: string): boolean {
     case 'ChromaBands':
     case 'Outline':
     case 'OpticalSensor':
+    case 'RasterSynth':
+    case 'TubeYoke':
+    case 'CircuitBend':
+    case 'BadAnalog':
+    case 'DataMosh':
+    case 'FeedbackPro':
+    case 'GeoLoom':
+    case 'LatticeLoom':
+    case 'HyperFold':
+    case 'PixelEcology':
+    case 'WaveTank':
+    case 'TuringLab':
+    case 'OpArtEngine':
+    case 'TopoStream':
       return true;
     default:
       return false;
@@ -933,6 +949,245 @@ export function createDefaultEffect(type: string, id: string): AnyEffect {
         interlaceBob: 0.0,
         rfGhost: 0.0,
       };
+
+    case 'GeoLoom':
+      return {
+        id,
+        type: 'GeoLoom',
+        preset: 'pcb_traces',
+        seedCount: 6,
+        growthSpeed: 1.5,
+        branchProb: 0.25,
+        angleStep: 45,
+        lineWidth: 2.0,
+        maxSegments: 1200,
+        collisionMode: 'stop',
+        fillMode: 'continuous',
+        holdDuration: 2.0,
+        glow: 0.35,
+        junctionDots: 0.5,
+        lineColorMode: 'palette',
+        lineBlendMode: 'over',
+        modScope: 'live',
+        lineColor: '#00f0ff',
+        bgColor: '#06080f',
+        bgOpacity: 0.0,
+        negSpaceMode: 'solid_palette',
+        negSpaceOpacity: 0.35,
+        negSpaceShift: 0.0,
+        negSpaceResolution: 1,
+        audioPreset: 'off',
+        audioSensitivity: 1.0,
+        videoBlend: 0.5,
+        videoBarrier: 0.0,
+        paused: false,
+        waitForTrigger: false,
+      };
+
+    case 'LatticeLoom':
+      return {
+        id,
+        type: 'LatticeLoom',
+        topology: 'diamond',
+        growthPattern: 'ripple',
+        symmetry: 'none',
+        lifecycle: 'fill_hold',
+        geomInMode: 'intersect',
+        trussBrace: 'x_brace',
+        cellScale: 0.09,
+        gridAngle: 0,
+        rhombusSkew: 60,
+        sweepAngle: 0,
+        seedCount: 1,
+        growthSpeed: 1.8,
+        fillCap: 1.0,
+        holdDuration: 2.0,
+        lineWidth: 2.0,
+        glow: 0.35,
+        vertexDots: 0.4,
+        lineColorMode: 'palette',
+        lineBlendMode: 'over',
+        modScope: 'live',
+        lineColor: '#38f5c8',
+        bgColor: '#06080f',
+        bgOpacity: 0.0,
+        negSpaceMode: 'solid_palette',
+        negSpaceOpacity: 0.38,
+        negSpaceShift: 0.0,
+        audioPreset: 'off',
+        audioSensitivity: 1.0,
+        videoBlend: 0.5,
+        paused: false,
+        waitForTrigger: false,
+      };
+
+    case 'HyperFold':
+      return {
+        id,
+        type: 'HyperFold',
+        preset: 'kaleido_ifs',
+        colorMode: 'palette_smooth',
+        zoomSpeed: 0.45,
+        zoomScale: 1.0,
+        symmetryOrder: 6,
+        iterations: 8,
+        foldAngle: 32,
+        morph: 0.45,
+        warpAmount: 0.15,
+        rotationSpeed: 0.12,
+        tiltX: 0.0,
+        tiltY: 0.0,
+        depthFog: 0.35,
+        paletteShift: 0.0,
+        paletteCycles: 2.0,
+        edgeGlow: 0.45,
+        contrast: 1.15,
+        bgOpacity: 1.0,
+        outlineEnabled: false,
+        outlineColor: '#000000',
+        outlineWidth: 1.5,
+        videoMix: 0.65,
+        audioPreset: 'off',
+        audioSensitivity: 1.0,
+        paused: false,
+      };
+
+    case 'PixelEcology': {
+      const presetData = getPixelEcologyPreset('predator_prey');
+      return {
+        id,
+        type: 'PixelEcology',
+        preset: 'predator_prey',
+        species: presetData.species,
+        matrix: presetData.matrix,
+        simSpeed: 1.2,
+        seedDensity: 0.14,
+        emitIntensity: 0.35,
+        mutationRate: 0.005,
+        boundaryMode: 'wrap',
+        emitterLayout: 'scatter',
+        pixelStyle: 'rounded',
+        glow: 0.35,
+        reactionFlash: 0.65,
+        bgColor: '#06080f',
+        bgOpacity: 0.0,
+        videoMode: 'backdrop',
+        videoMix: 0.5,
+        audioPreset: 'off',
+        audioSensitivity: 1.0,
+        paused: false,
+      };
+    }
+
+    case 'WaveTank':
+      return {
+        id,
+        type: 'WaveTank',
+        mode: 'ripple_tank',
+        renderMode: 'caustics',
+        emitterLayout: 'ring',
+        boundaryMode: 'reflect',
+        emitterCount: 4,
+        frequency: 5.0,
+        waveSpeed: 0.55,
+        damping: 0.988,
+        amplitude: 1.0,
+        phaseSpread: 0.0,
+        modeN: 3,
+        modeM: 5,
+        refraction: 0.45,
+        specular: 0.55,
+        paletteShift: 0.0,
+        bgColor: '#050a14',
+        bgOpacity: 1.0,
+        videoMode: 'refract',
+        videoMix: 0.65,
+        audioPreset: 'off',
+        audioSensitivity: 1.0,
+        paused: false,
+      };
+
+    case 'TuringLab': {
+      const p = TURING_LAB_PRESETS.coral_growth;
+      return {
+        id,
+        type: 'TuringLab',
+        preset: 'coral_growth',
+        renderMode: 'bio_shaded',
+        seedPattern: 'center_ring',
+        feedRate: p.feedRate,
+        killRate: p.killRate,
+        diffA: p.diffA,
+        diffB: p.diffB,
+        simSpeed: 6,
+        anisotropy: 0.0,
+        flowAngle: 0,
+        dualScale: 0.2,
+        relief: 0.55,
+        paletteShift: 0.0,
+        contrast: 1.2,
+        bgColor: '#060912',
+        bgOpacity: 0.0,
+        videoMode: 'nutrient_seed',
+        videoMix: 0.55,
+        audioPreset: 'off',
+        audioSensitivity: 1.0,
+        paused: false,
+      };
+    }
+    case 'OpArtEngine': {
+      return {
+        id,
+        type: 'OpArtEngine',
+        mode: 'moire_linear',
+        combineOp: 'xor',
+        colorScheme: 'bw',
+        videoMode: 'phase_mod',
+        audioPreset: 'off',
+        frequency: 18.0,
+        freqRatio: 1.06,
+        angleDeg: 15.0,
+        angleDelta: 7.0,
+        dutyCycle: 0.5,
+        edgeSoftness: 0.08,
+        warpAmount: 0.35,
+        warpFreq: 2.5,
+        driftSpeed: 0.35,
+        colorA: '#f7f7f2',
+        colorB: '#0c0c10',
+        accentColor: '#ff2a6d',
+        colorBComplement: false,
+        bgOpacity: 1.0,
+        invert: false,
+        videoMix: 0.65,
+        audioSensitivity: 1.0,
+      };
+    }
+    case 'TopoStream': {
+      return {
+        id,
+        type: 'TopoStream',
+        fieldMode: 'curl_turbulence',
+        renderStyle: 'hybrid_map',
+        colorMode: 'topo_atlas',
+        videoMode: 'luma_terrain',
+        audioPreset: 'off',
+        scale: 3.2,
+        curlStrength: 1.1,
+        octaves: 3,
+        flowSpeed: 0.65,
+        streamDensity: 18.0,
+        streamLength: 0.65,
+        contourLevels: 12.0,
+        lineWidth: 1.1,
+        contrast: 1.25,
+        lineColor: '#38bdf8',
+        bgColor: '#070b14',
+        bgOpacity: 0.0,
+        videoMix: 0.65,
+        audioSensitivity: 1.0,
+      };
+    }
 
     case 'DataMosh':
       return {

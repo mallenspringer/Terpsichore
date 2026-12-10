@@ -3,10 +3,10 @@ import { PORT_DEFS, getPrimaryOutput } from '../components/NodeGraph/portDefs';
 
 export const OUTPUT_ID = '__output__';
 
-const SINGLE_INPUT_SIGNAL_TYPES = new Set(['video', 'text', 'palette', 'generic']);
+const SINGLE_INPUT_SIGNAL_TYPES = new Set(['video', 'text', 'palette', 'generic', 'geometry']);
 const MIXER_PORTS = ['v1_in', 'v2_in', 'v3_in', 'v4_in'];
 const MULTI_INPUT_VIDEO_TYPES = new Set(['VideoMixer', 'KeyMixer', 'VideoMath', 'UVDisplace', 'CircuitBend']);
-const DUAL_TEXT_VIDEO_GEN_TYPES = new Set(['TextMaker', 'BlackoutPoetry']);
+const STANDALONE_GEN_TYPES = new Set(['TextMaker', 'BlackoutPoetry', 'GeoLoom', 'LatticeLoom', 'HyperFold', 'PixelEcology', 'WaveTank', 'TuringLab', 'OpArtEngine', 'TopoStream']);
 const DUAL_VIDEO_GEN_PROCESSOR_TYPES = new Set(['RasterSynth', 'TubeYoke']);
 const FEEDBACK_CAPABLE_TYPES = new Set(['FeedbackPro', 'DataMosh']);
 
@@ -125,7 +125,7 @@ export function wouldCreateVideoCycle(
     const curr = queue.shift()!;
     for (const e of edges) {
       if (e.fromNodeId !== curr) continue;
-      if (e.signalType && e.signalType !== 'video' && e.signalType !== 'text' && e.signalType !== 'generic') continue;
+      if (e.signalType && e.signalType !== 'video' && e.signalType !== 'text' && e.signalType !== 'generic' && e.signalType !== 'geometry') continue;
       if (e.toNodeId === fromNodeId) return true;
       if (!visited.has(e.toNodeId)) {
         visited.add(e.toNodeId);
@@ -153,7 +153,7 @@ function hasTextOutPort(type: string): boolean {
 }
 
 function isVideoGeneratorType(type: string): boolean {
-  if (DUAL_TEXT_VIDEO_GEN_TYPES.has(type)) return true;
+  if (STANDALONE_GEN_TYPES.has(type)) return true;
   return hasVideoOutPort(type) && !hasVideoInPort(type);
 }
 

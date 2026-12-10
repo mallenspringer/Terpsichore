@@ -1,0 +1,161 @@
+.topo-ui {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  font-size: 11px;
+  color: #d8e2ef;
+}
+
+.topo-header-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.topo-btn-group {
+  display: flex;
+  gap: 3px;
+}
+
+.topo-btn {
+  background: #1b2230;
+  border: 1px solid #2e3b52;
+  color: #d8e2ef;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.topo-btn:hover {
+  background: #273247;
+  border-color: #2dd4bf;
+}
+
+.topo-badges {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.topo-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.topo-badge.video {
+  background: #f5c51822;
+  color: #f5c518;
+  border: 1px solid #f5c51855;
+}
+
+.topo-badge.pal {
+  background: #f58c1822;
+  color: #f58c18;
+  border: 1px solid #f58c1855;
+}
+
+.topo-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid #263042;
+  padding-bottom: 4px;
+}
+
+.topo-tab {
+  flex: 1;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #8b9bb4;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.topo-tab:hover {
+  color: #d8e2ef;
+}
+
+.topo-tab.active {
+  background: #243044;
+  border-color: #3a4c6a;
+  color: #5eead4;
+}
+
+.topo-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.topo-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.topo-label {
+  width: 64px;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: #9cb0c9;
+  cursor: pointer;
+  user-select: none;
+}
+
+.topo-row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: #2dd4bf;
+}
+
+.topo-val {
+  width: 34px;
+  text-align: right;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #cbd5e1;
+}
+
+.topo-select {
+  flex: 1;
+  min-width: 0;
+  background: #141a24;
+  border: 1px solid #2c384e;
+  color: #e2e8f0;
+  border-radius: 4px;
+  padding: 3px 5px;
+  font-size: 10.5px;
+}
+
+.topo-colors {
+  display: flex;
+  gap: 6px;
+}
+
+.topo-color-chip {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #141a24;
+  border: 1px solid #2c384e;
+  border-radius: 4px;
+  padding: 3px 5px;
+  font-size: 10px;
+  color: #9cb0c9;
+}
+
+.topo-color-chip input[type='color'] {
+  width: 22px;
+  height: 16px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}

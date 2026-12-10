@@ -1,0 +1,189 @@
+.geoloom-ui {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  font-size: 11px;
+  color: #d8e2ef;
+}
+
+.geoloom-header-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.geoloom-btn-group {
+  display: flex;
+  gap: 3px;
+}
+
+.geoloom-btn {
+  background: #1b2230;
+  border: 1px solid #2e3b52;
+  color: #d8e2ef;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.geoloom-btn:hover {
+  background: #273247;
+  border-color: #00e5a0;
+}
+
+.geoloom-btn.active {
+  background: #00e5a033;
+  border-color: #00e5a0;
+  color: #00e5a0;
+}
+
+.geoloom-badges {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.geoloom-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  letter-spacing: 0.4px;
+}
+
+.geoloom-badge.geom {
+  background: #00e5a022;
+  color: #00e5a0;
+  border: 1px solid #00e5a055;
+}
+
+.geoloom-badge.video {
+  background: #f5c51822;
+  color: #f5c518;
+  border: 1px solid #f5c51855;
+}
+
+.geoloom-badge.armed {
+  background: #f58c1822;
+  color: #f58c18;
+  border: 1px solid #f58c1855;
+}
+
+.geoloom-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid #263042;
+  padding-bottom: 4px;
+}
+
+.geoloom-tab {
+  flex: 1;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #8b9bb4;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.geoloom-tab.active {
+  background: #1c2838;
+  border-color: #00e5a066;
+  color: #00e5a0;
+}
+
+.geoloom-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.geoloom-fader-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.geoloom-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.geoloom-label {
+  color: #9cb0c9;
+  font-size: 10px;
+}
+
+.geoloom-val {
+  color: #e4eefb;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.geoloom-range {
+  width: 100%;
+  accent-color: #00e5a0;
+  cursor: pointer;
+}
+
+.geoloom-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.geoloom-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.geoloom-select {
+  width: 100%;
+  background: #131822;
+  border: 1px solid #2c384d;
+  color: #e4eefb;
+  border-radius: 4px;
+  padding: 3px 5px;
+  font-size: 10px;
+}
+
+.geoloom-color-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.geoloom-color-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: #9cb0c9;
+}
+
+.geoloom-color-item input[type="color"] {
+  width: 24px;
+  height: 18px;
+  border: 1px solid #2c384d;
+  border-radius: 3px;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+.geoloom-hint {
+  font-size: 10px;
+  line-height: 1.35;
+  color: #7d8da6;
+  background: #121722;
+  border: 1px solid #232d3f;
+  border-radius: 4px;
+  padding: 6px;
+}

@@ -32,6 +32,14 @@ import {
   BadAnalogNodeUI,
   DataMoshNodeUI,
   OpticalSensorNodeUI,
+  GeoLoomNodeUI,
+  LatticeLoomNodeUI,
+  HyperFoldNodeUI,
+  PixelEcologyNodeUI,
+  WaveTankNodeUI,
+  TuringLabNodeUI,
+  OpArtEngineNodeUI,
+  TopoStreamNodeUI,
 } from './customNodes';
 import { FeedbackProNodeUI } from './customNodes/FeedbackProNodeUI';
 
@@ -800,6 +808,70 @@ export function ModuleNode({
               rowCtx={rowCtx}
             />
           )}
+          {moduleType === 'GeoLoom' && (
+            <GeoLoomNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
+          {moduleType === 'LatticeLoom' && (
+            <LatticeLoomNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
+          {moduleType === 'HyperFold' && (
+            <HyperFoldNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
+          {moduleType === 'PixelEcology' && (
+            <PixelEcologyNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
+          {moduleType === 'WaveTank' && (
+            <WaveTankNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
+          {moduleType === 'TuringLab' && (
+            <TuringLabNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
+          {moduleType === 'OpArtEngine' && (
+            <OpArtEngineNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
+          {moduleType === 'TopoStream' && (
+            <TopoStreamNodeUI
+              nodeId={nodeId}
+              layerId={layerId}
+              effect={((rowCtx as any).effect || (rowCtx as any).source) as any}
+              rowCtx={rowCtx}
+            />
+          )}
           {moduleType === 'TubeYoke' && (
             <TubeYokeNodeUI
               nodeId={nodeId}
@@ -897,6 +969,14 @@ export function ModuleNode({
            moduleType !== 'TubeYoke' &&
            moduleType !== 'CircuitBend' &&
            moduleType !== 'BadAnalog' &&
+           moduleType !== 'GeoLoom' &&
+           moduleType !== 'LatticeLoom' &&
+           moduleType !== 'HyperFold' &&
+           moduleType !== 'PixelEcology' &&
+           moduleType !== 'WaveTank' &&
+           moduleType !== 'TuringLab' &&
+           moduleType !== 'OpArtEngine' &&
+           moduleType !== 'TopoStream' &&
            orderedRows.slice(0, visibleRows).map((row, index) => (
               <div
                 key={row.id}
@@ -932,6 +1012,14 @@ export function ModuleNode({
            moduleType !== 'TubeYoke' &&
            moduleType !== 'CircuitBend' &&
            moduleType !== 'BadAnalog' &&
+           moduleType !== 'GeoLoom' &&
+           moduleType !== 'LatticeLoom' &&
+           moduleType !== 'HyperFold' &&
+           moduleType !== 'PixelEcology' &&
+           moduleType !== 'WaveTank' &&
+           moduleType !== 'TuringLab' &&
+           moduleType !== 'OpArtEngine' &&
+           moduleType !== 'TopoStream' &&
            (hiddenCount > 0 || nodeState.expanded) ? (
             <div className="node-collapse-footer"
               onClick={() => onLayoutChange({ expanded: !nodeState.expanded })}>

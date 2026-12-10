@@ -728,6 +728,183 @@ export class SignalDispatcher {
               ctx.signalValues[`${nodeId}.video_out`] = 1.0;
               ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
             });
+          } else if (effect.type === 'GeoLoom') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const growTrig = ctx.signalValues[`${nodeId}.grow_trig`] ?? 0;
+                const lastGrow = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.grow_trig`) ?? 0;
+                if (growTrig > 0.5 && lastGrow <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { seedTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.grow_trig`, growTrig);
+
+                const clearTrig = ctx.signalValues[`${nodeId}.clear_trig`] ?? 0;
+                const lastClear = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.clear_trig`) ?? 0;
+                if (clearTrig > 0.5 && lastClear <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { clearTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.clear_trig`, clearTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.geom_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
+          } else if (effect.type === 'LatticeLoom') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const stepTrig = ctx.signalValues[`${nodeId}.step_trig`] ?? 0;
+                const lastStep = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.step_trig`) ?? 0;
+                if (stepTrig > 0.5 && lastStep <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { stepTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.step_trig`, stepTrig);
+
+                const clearTrig = ctx.signalValues[`${nodeId}.clear_trig`] ?? 0;
+                const lastClear = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.clear_trig`) ?? 0;
+                if (clearTrig > 0.5 && lastClear <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { clearTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.clear_trig`, clearTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.geom_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
+          } else if (effect.type === 'HyperFold') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const pulseTrig = ctx.signalValues[`${nodeId}.pulse_trig`] ?? 0;
+                const lastPulse = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.pulse_trig`) ?? 0;
+                if (pulseTrig > 0.5 && lastPulse <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { pulseTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.pulse_trig`, pulseTrig);
+
+                const resetTrig = ctx.signalValues[`${nodeId}.reset_trig`] ?? 0;
+                const lastReset = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.reset_trig`) ?? 0;
+                if (resetTrig > 0.5 && lastReset <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { resetTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.reset_trig`, resetTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
+          } else if (effect.type === 'PixelEcology') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const seedTrig = ctx.signalValues[`${nodeId}.seed_trig`] ?? 0;
+                const lastSeed = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.seed_trig`) ?? 0;
+                if (seedTrig > 0.5 && lastSeed <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { seedTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.seed_trig`, seedTrig);
+
+                const mutateTrig = ctx.signalValues[`${nodeId}.mutate_trig`] ?? 0;
+                const lastMutate = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.mutate_trig`) ?? 0;
+                if (mutateTrig > 0.5 && lastMutate <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { mutateTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.mutate_trig`, mutateTrig);
+
+                const clearTrig = ctx.signalValues[`${nodeId}.clear_trig`] ?? 0;
+                const lastClear = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.clear_trig`) ?? 0;
+                if (clearTrig > 0.5 && lastClear <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { clearTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.clear_trig`, clearTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
+          } else if (effect.type === 'WaveTank') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const dropTrig = ctx.signalValues[`${nodeId}.drop_trig`] ?? 0;
+                const lastDrop = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.drop_trig`) ?? 0;
+                if (dropTrig > 0.5 && lastDrop <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { dropTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.drop_trig`, dropTrig);
+
+                const clearTrig = ctx.signalValues[`${nodeId}.clear_trig`] ?? 0;
+                const lastClear = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.clear_trig`) ?? 0;
+                if (clearTrig > 0.5 && lastClear <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { clearTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.clear_trig`, clearTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
+          } else if (effect.type === 'TuringLab') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const seedTrig = ctx.signalValues[`${nodeId}.seed_trig`] ?? 0;
+                const lastSeed = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.seed_trig`) ?? 0;
+                if (seedTrig > 0.5 && lastSeed <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { seedTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.seed_trig`, seedTrig);
+
+                const clearTrig = ctx.signalValues[`${nodeId}.clear_trig`] ?? 0;
+                const lastClear = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.clear_trig`) ?? 0;
+                if (clearTrig > 0.5 && lastClear <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { clearTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.clear_trig`, clearTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
+          } else if (effect.type === 'OpArtEngine') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const stepTrig = ctx.signalValues[`${nodeId}.step_trig`] ?? 0;
+                const lastStep = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.step_trig`) ?? 0;
+                if (stepTrig > 0.5 && lastStep <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { stepTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.step_trig`, stepTrig);
+
+                const invertTrig = ctx.signalValues[`${nodeId}.invert_trig`] ?? 0;
+                const lastInvert = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.invert_trig`) ?? 0;
+                if (invertTrig > 0.5 && lastInvert <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { invertTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.invert_trig`, invertTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
+          } else if (effect.type === 'TopoStream') {
+            pipeline.push((ctx: DispatchContext) => {
+              const ef = ctx.layer.effects.find(e => e.id === nodeId) as any;
+              if (ef) {
+                const reseedTrig = ctx.signalValues[`${nodeId}.reseed_trig`] ?? 0;
+                const lastReseed = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.reseed_trig`) ?? 0;
+                if (reseedTrig > 0.5 && lastReseed <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { reseedTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.reseed_trig`, reseedTrig);
+
+                const pulseTrig = ctx.signalValues[`${nodeId}.pulse_trig`] ?? 0;
+                const lastPulse = this.lastTriggerVals.get(`${ctx.layer.id}.${nodeId}.pulse_trig`) ?? 0;
+                if (pulseTrig > 0.5 && lastPulse <= 0.5) {
+                  useEngineStore.getState().updateEffect(ctx.layer.id, nodeId, { pulseTrigger: Date.now() } as any);
+                }
+                this.lastTriggerVals.set(`${ctx.layer.id}.${nodeId}.pulse_trig`, pulseTrig);
+              }
+              ctx.signalValues[`${nodeId}.video_out`] = 1.0;
+              ctx.signalValues[`${nodeId}.matte_out`] = 1.0;
+            });
           } else if (effect.type === 'FeedbackPro') {
             pipeline.push((ctx: DispatchContext) => {
               const ef = ctx.layer.effects.find(e => e.id === nodeId) as FeedbackProEffect;

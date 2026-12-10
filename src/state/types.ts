@@ -748,7 +748,7 @@ export interface SpokenWordVisualizerEffect {
   colorPalette: string;
 }
 
-export type SignalType = 'video' | 'audio' | 'modulation' | 'trigger' | 'midi' | 'generic' | 'trajectory' | 'pitchHz' | 'palette' | 'text';
+export type SignalType = 'video' | 'audio' | 'modulation' | 'trigger' | 'midi' | 'generic' | 'trajectory' | 'pitchHz' | 'palette' | 'text' | 'geometry';
 
 export interface InterLayerEdge {
   id: string;
@@ -1540,6 +1540,394 @@ export interface FeedbackProEffect {
   clearTrigger?: number;   // timestamp trigger from UI / CV to flush buffer
 }
 
+export type GeoLoomPreset = 'pcb_traces' | 'hex_lattice' | 'subdivision' | 'radial_star' | 'truchet_maze' | 'chord_loom';
+export type GeoLoomCollisionMode = 'stop' | 'bounce' | 'cross' | 'wrap';
+export type GeoLoomFillMode = 'continuous' | 'cycle' | 'cue_step';
+export type GeoLoomNegSpaceMode = 'none' | 'solid_palette' | 'gradient' | 'luma_matte' | 'video_stained';
+export type GeoLoomAudioPreset = 'off' | 'kick_burst' | 'bass_speed' | 'spectrum_hue' | 'transient_branch';
+export type GeoLoomLineColorMode = 'solid' | 'palette' | 'age' | 'angle' | 'upstream_video';
+export type GeoLoomLineBlendMode = 'over' | 'mix' | 'screen' | 'add' | 'difference';
+export type LoomModScope = 'live' | 'bake';
+
+export interface GeoLoomEffect {
+  id: string;
+  type: 'GeoLoom';
+  name?: string;
+  enabled?: boolean;
+
+  preset: GeoLoomPreset;
+  seedCount: number;        // 1..32
+  growthSpeed: number;      // 0..10 (normalized growth rate)
+  branchProb: number;       // 0..1
+  angleStep: number;        // degrees: 15, 30, 45, 60, 90, or free
+  lineWidth: number;        // 0.5..12 px
+  maxSegments: number;      // 100..40000
+  collisionMode: GeoLoomCollisionMode;
+  fillMode: GeoLoomFillMode;
+  holdDuration: number;     // 0.2..10s before clear in cycle mode
+  glow: number;             // 0..1
+  junctionDots: number;     // 0..1
+  lineColorMode: GeoLoomLineColorMode;
+  lineBlendMode?: GeoLoomLineBlendMode;
+  modScope?: LoomModScope;
+  lineColor: string;        // hex e.g. '#00f0ff'
+  bgColor: string;          // hex e.g. '#06080f'
+  bgOpacity: number;        // 0..1 (0 = transparent overlay)
+
+  // Negative-space cell shading
+  negSpaceMode: GeoLoomNegSpaceMode;
+  negSpaceOpacity: number;  // 0..1
+  negSpaceShift: number;    // 0..1 palette offset / animation
+  negSpaceResolution: number; // internal grid scale, default 1 (240x135)
+
+  // Audio & Video interaction
+  audioPreset: GeoLoomAudioPreset;
+  audioSensitivity: number; // 0..2
+  videoBlend: number;       // 0..1
+  videoBarrier: number;     // 0..1 (luma barrier strength)
+
+  // Playback & triggers
+  paused: boolean;
+  waitForTrigger?: boolean; // start inactive & add nothing until triggered
+  seedTrigger?: number;     // timestamp trigger to reseed
+  clearTrigger?: number;    // timestamp trigger to clear
+}
+
+export type LatticeTopology = 'diamond' | 'tri_grid' | 'rhombille' | 'truss' | 'hex_grid' | 'semi_regular' | 'polar_web';
+export type LatticeGrowthPattern = 'ripple' | 'sweep' | 'dfs_weave' | 'spark';
+export type LatticeSymmetry = 'none' | 'mirror_2' | 'quad_4' | 'radial_6';
+export type LatticeLifecycle = 'fill_hold' | 'cycle_clear' | 'cycle_retract' | 'ping_pong' | 'cue_step';
+export type LatticeGeomInMode = 'clip' | 'intersect';
+export type LatticeTrussBrace = 'none' | 'single' | 'x_brace' | 'alternating';
+
+export interface LatticeLoomEffect {
+  id: string;
+  type: 'LatticeLoom';
+  name?: string;
+  enabled?: boolean;
+
+  topology: LatticeTopology;
+  growthPattern: LatticeGrowthPattern;
+  symmetry: LatticeSymmetry;
+  lifecycle: LatticeLifecycle;
+  geomInMode: LatticeGeomInMode;
+  trussBrace: LatticeTrussBrace;
+
+  cellScale: number;        // 0.03..0.28
+  gridAngle: number;        // -180..180 deg
+  rhombusSkew: number;      // 20..90 deg (diamond topology)
+  sweepAngle: number;       // 0..360 deg (sweep growth pattern)
+  seedCount: number;        // 1..8
+  growthSpeed: number;      // 0.05..10
+  fillCap: number;          // 0.05..1.0
+  holdDuration: number;     // 0.2..10s
+
+  lineWidth: number;        // 0.5..12 px
+  glow: number;             // 0..1
+  vertexDots: number;       // 0..1
+  lineColorMode: GeoLoomLineColorMode;
+  lineBlendMode?: GeoLoomLineBlendMode;
+  modScope?: LoomModScope;
+  lineColor: string;
+  bgColor: string;
+  bgOpacity: number;        // 0..1 (default 0.0 transparent)
+
+  // Negative-space cell shading (enclosed regions only)
+  negSpaceMode: GeoLoomNegSpaceMode;
+  negSpaceOpacity: number;  // 0..1
+  negSpaceShift: number;    // 0..1
+
+  // Audio & Video interaction
+  audioPreset: GeoLoomAudioPreset;
+  audioSensitivity: number; // 0..2
+  videoBlend: number;       // 0..1
+
+  // Playback & triggers
+  paused: boolean;
+  waitForTrigger?: boolean; // start inactive & add nothing until triggered
+  stepTrigger?: number;
+  clearTrigger?: number;
+}
+
+export type HyperFoldPreset = 'julia_orbit' | 'hyperbolic_tiling' | 'kaleido_ifs' | 'voronoi_dual' | 'mandelbulb_slice';
+export type HyperFoldColorMode = 'palette_smooth' | 'orbit_trap' | 'edge_wire' | 'depth_shade' | 'video_trap';
+export type HyperFoldAudioPreset = 'off' | 'bass_zoom' | 'mid_fold' | 'high_morph' | 'kick_invert';
+
+export interface HyperFoldEffect {
+  id: string;
+  type: 'HyperFold';
+  name?: string;
+  enabled?: boolean;
+
+  preset: HyperFoldPreset;
+  colorMode: HyperFoldColorMode;
+
+  // Infinite Zoom & Symmetry
+  zoomSpeed: number;        // -3..3 (continuous infinite zoom velocity)
+  zoomScale: number;        // 0.25..4.0 (base scale / zoom offset)
+  symmetryOrder: number;    // 3..12 (fold / polygon symmetry order)
+  iterations: number;       // 2..16 (fractal / fold depth)
+
+  // Fold Geometry & Morph
+  foldAngle: number;        // -180..180 deg
+  morph: number;            // 0..1 (Julia c / hyperbolic curvature / Voronoi dual morph)
+  warpAmount: number;       // 0..1 (spiral / domain warp)
+  rotationSpeed: number;    // -2..2 rad/s
+
+  // 3D Perspective & Camera
+  tiltX: number;            // -1..1 (3D pitch / perspective tilt)
+  tiltY: number;            // -1..1 (3D yaw / orbit offset)
+  depthFog: number;         // 0..1 (atmospheric / depth attenuation)
+
+  // Coloring & Shading
+  paletteShift: number;     // 0..1
+  paletteCycles: number;    // 0.25..8.0
+  edgeGlow: number;         // 0..1 (wireframe / boundary accent)
+  contrast: number;         // 0.5..2.5
+  bgOpacity: number;        // 0..1 (0 = transparent background where matte fades)
+  outlineEnabled?: boolean; // togglable crisp outline for tessellation/fold presets
+  outlineColor?: string;    // hex color (default '#000000')
+  outlineWidth?: number;    // 0.5..4.0 (default 1.5)
+
+  // Video & Audio Reactivity
+  videoMix: number;         // 0..1 (orbit-trap / surface texture blend from video_in)
+  audioPreset: HyperFoldAudioPreset;
+  audioSensitivity: number; // 0..2
+
+  // Triggers
+  paused: boolean;
+  pulseTrigger?: number;
+  resetTrigger?: number;
+}
+
+export type PixelInteractionAction = 'none' | 'multiply' | 'obliterate' | 'convert' | 'mutate' | 'repel' | 'spawn_next';
+export type PixelEcologyPreset = 'predator_prey' | 'crystal_acid' | 'symbiotic_bloom' | 'rps_waves' | 'coral_reef' | 'viral_contagion';
+export type PixelEcologyBoundary = 'wrap' | 'walled';
+export type PixelEcologyEmitterLayout = 'scatter' | 'ring' | 'center' | 'corners' | 'bars';
+export type PixelEcologyStyle = 'crisp' | 'rounded' | 'glow_dot' | 'soft_bio';
+export type PixelEcologyAudioPreset = 'off' | 'kick_spawn' | 'bass_speed' | 'high_mutate' | 'spectrum_seed';
+export type PixelEcologyVideoMode = 'off' | 'backdrop' | 'tint' | 'luma_mask';
+
+export interface PixelSpeciesConfig {
+  id: number;
+  name: string;
+  color: string;
+  mobility: number;   // 0..1
+  lifespan: number;   // 0..1 (higher = shorter life / faster decay)
+  emitRate: number;   // 0..1
+  enabled: boolean;
+}
+
+export interface PixelEcologyEffect {
+  id: string;
+  type: 'PixelEcology';
+  name?: string;
+  enabled?: boolean;
+
+  preset: PixelEcologyPreset;
+  species: PixelSpeciesConfig[];        // 6 species (0..5)
+  matrix: PixelInteractionAction[][];   // 6x6 [actor][target] -> action
+
+  simSpeed: number;                     // 0.1..4.0
+  seedDensity: number;                  // 0.02..0.5
+  emitIntensity: number;                // 0..1
+  mutationRate: number;                 // 0..0.1
+  boundaryMode: PixelEcologyBoundary;
+  emitterLayout: PixelEcologyEmitterLayout;
+
+  pixelStyle: PixelEcologyStyle;
+  glow: number;                         // 0..1
+  reactionFlash: number;                // 0..1
+  bgColor: string;
+  bgOpacity: number;                    // 0..1 (0 = transparent)
+
+  videoMode: PixelEcologyVideoMode;
+  videoMix: number;                     // 0..1
+  audioPreset: PixelEcologyAudioPreset;
+  audioSensitivity: number;             // 0..2
+
+  paused: boolean;
+  seedTrigger?: number;
+  mutateTrigger?: number;
+  clearTrigger?: number;
+}
+
+export type WaveTankMode = 'ripple_tank' | 'chladni_plate' | 'cymatics_dish' | 'caustic_pool' | 'interference_array';
+export type WaveTankRenderMode = 'caustics' | 'crests' | 'chladni_sand' | 'phase_rainbow' | 'normal_chrome';
+export type WaveTankEmitterLayout = 'ring' | 'grid' | 'dipole' | 'line' | 'center';
+export type WaveTankBoundary = 'reflect' | 'absorb' | 'wrap';
+export type WaveTankVideoMode = 'off' | 'refract' | 'obstacle_reflect' | 'obstacle_absorb' | 'excite';
+export type WaveTankAudioPreset = 'off' | 'harmonic_fft' | 'bass_drop' | 'freq_track' | 'chladni_morph';
+
+export interface WaveTankEffect {
+  id: string;
+  type: 'WaveTank';
+  name?: string;
+  enabled?: boolean;
+
+  mode: WaveTankMode;
+  renderMode: WaveTankRenderMode;
+  emitterLayout: WaveTankEmitterLayout;
+  boundaryMode: WaveTankBoundary;
+
+  emitterCount: number;     // 1..12
+  frequency: number;        // 0.5..24 Hz
+  waveSpeed: number;        // 0.1..1.0
+  damping: number;          // 0.90..0.999
+  amplitude: number;        // 0.1..2.0
+  phaseSpread: number;      // 0..6.28 rad
+  modeN: number;            // 1..12 (Chladni / Cymatics eigenmode N)
+  modeM: number;            // 1..12 (Chladni / Cymatics eigenmode M)
+
+  refraction: number;       // 0..1
+  specular: number;         // 0..1
+  paletteShift: number;     // 0..1
+  bgColor: string;
+  bgOpacity: number;        // 0..1
+
+  videoMode: WaveTankVideoMode;
+  videoMix: number;         // 0..1
+  audioPreset: WaveTankAudioPreset;
+  audioSensitivity: number; // 0..2
+
+  paused: boolean;
+  dropTrigger?: number;
+  clearTrigger?: number;
+}
+
+export type TuringLabPreset = 'coral_growth' | 'mitosis' | 'labyrinth' | 'leopard_spots' | 'soliton_worms' | 'chaos_waves';
+export type TuringLabRenderMode = 'bio_shaded' | 'contour_ink' | 'gradient_map' | 'neon_veins' | 'video_morph';
+export type TuringLabSeedPattern = 'center_ring' | 'scatter' | 'grid' | 'cross';
+export type TuringLabVideoMode = 'off' | 'nutrient_seed' | 'edge_guide' | 'composite';
+export type TuringLabAudioPreset = 'off' | 'kick_seed' | 'bass_feed' | 'mid_aniso' | 'high_kill';
+
+export interface TuringLabEffect {
+  id: string;
+  type: 'TuringLab';
+  name?: string;
+  enabled?: boolean;
+
+  preset: TuringLabPreset;
+  renderMode: TuringLabRenderMode;
+  seedPattern: TuringLabSeedPattern;
+
+  feedRate: number;         // 0.01..0.10
+  killRate: number;         // 0.03..0.08
+  diffA: number;            // 0.4..1.2
+  diffB: number;            // 0.1..0.6
+  simSpeed: number;         // 1..10 sub-steps/frame
+  anisotropy: number;       // 0..1
+  flowAngle: number;        // -180..180 deg
+  dualScale: number;        // 0..1
+
+  relief: number;           // 0..1
+  paletteShift: number;     // 0..1
+  contrast: number;         // 0.5..2.5
+  bgColor: string;
+  bgOpacity: number;        // 0..1 (0 = transparent)
+
+  videoMode: TuringLabVideoMode;
+  videoMix: number;         // 0..1
+  audioPreset: TuringLabAudioPreset;
+  audioSensitivity: number; // 0..2
+
+  paused: boolean;
+  seedTrigger?: number;
+  clearTrigger?: number;
+}
+
+export type OpArtMode =
+  | 'moire_linear'
+  | 'moire_radial'
+  | 'riley_ribbons'
+  | 'vasarely_sphere'
+  | 'spiral_vortex'
+  | 'hex_illusion';
+
+export type OpArtCombineOp = 'xor' | 'multiply' | 'difference' | 'add' | 'min';
+
+export type OpArtColorScheme =
+  | 'bw'
+  | 'complement'
+  | 'riley_pop'
+  | 'chromostereo'
+  | 'palette'
+  | 'mono_alpha';
+
+export type OpArtVideoMode = 'off' | 'phase_mod' | 'warp_field' | 'luma_duty' | 'invert_mask';
+
+export type OpArtAudioPreset = 'off' | 'drift' | 'strobe_phase' | 'warp_pulse';
+
+export interface OpArtEngineEffect {
+  id: string;
+  type: 'OpArtEngine';
+  mode: OpArtMode;
+  combineOp: OpArtCombineOp;
+  colorScheme: OpArtColorScheme;
+  videoMode: OpArtVideoMode;
+  audioPreset: OpArtAudioPreset;
+  frequency: number;
+  freqRatio: number;
+  angleDeg: number;
+  angleDelta: number;
+  dutyCycle: number;
+  edgeSoftness: number;
+  warpAmount: number;
+  warpFreq: number;
+  driftSpeed: number;
+  colorA: string;
+  colorB: string;
+  accentColor: string;
+  colorBComplement?: boolean;
+  bgOpacity: number;
+  invert: boolean;
+  videoMix: number;
+  audioSensitivity: number;
+  stepTrigger?: number;
+  invertTrigger?: number;
+}
+
+export type TopoFieldMode =
+  | 'curl_turbulence'
+  | 'dipole_vortex'
+  | 'saddle_node'
+  | 'harmonic_terrain'
+  | 'magnetic_ribbons';
+
+export type TopoRenderStyle = 'streamlines' | 'topo_contours' | 'hybrid_map' | 'vector_ribbons';
+
+export type TopoColorMode = 'topo_atlas' | 'neon_flow' | 'ink_paper' | 'angle_spectrum' | 'palette';
+
+export type TopoVideoMode = 'off' | 'luma_terrain' | 'grad_steer' | 'color_flow' | 'mask_stream';
+
+export type TopoAudioPreset = 'off' | 'curl_surge' | 'flow_pulse' | 'contour_shift';
+
+export interface TopoStreamEffect {
+  id: string;
+  type: 'TopoStream';
+  fieldMode: TopoFieldMode;
+  renderStyle: TopoRenderStyle;
+  colorMode: TopoColorMode;
+  videoMode: TopoVideoMode;
+  audioPreset: TopoAudioPreset;
+  scale: number;
+  curlStrength: number;
+  octaves: number;
+  flowSpeed: number;
+  streamDensity: number;
+  streamLength: number;
+  contourLevels: number;
+  lineWidth: number;
+  contrast: number;
+  lineColor: string;
+  bgColor: string;
+  bgOpacity: number;
+  videoMix: number;
+  audioSensitivity: number;
+  reseedTrigger?: number;
+  pulseTrigger?: number;
+}
+
 export type AnyEffect = 
   | Transform2DEffect | ColorAdjustEffect | LumaKeyEffect | SimpleFeedbackEffect
   | InterLayerOutputEffect | InterLayerInputEffect | ColorRGBEffect | LumaSplitterEffect 
@@ -1549,7 +1937,7 @@ export type AnyEffect =
   | SignalMathEffect | SampleAndHoldEffect | StepSequencerEffect | PixelProcessorEffect
   | AudioSourceEffect | OscilloscopeEffect | SpectralSplitterEffect | WaterfallSpectrogramEffect | AudioTransformerEffect | AudioModulatorEffect | AudioGateEffect | AudioToCVEffect
   | SpeechEnvelopeTrackerEffect | VocalPitchTrackerEffect | VowelFormantTrackerEffect | SpokenWordVisualizerEffect | PoetrySequencerEffect | BlackoutPoetryEffect
-  | CanvasBackgroundEffect | ParticleCloudEffect | ColorPaletteEffect | GrassFieldEffect | ArabesqueEffect | TextMakerEffect | LumaBandsEffect | ChromaBandsEffect | GlyphMapEffect | OutlineEffect | OpticalSensorEffect | RasterSynthEffect | TubeYokeEffect | CircuitBendEffect | BadAnalogEffect | DataMoshEffect | FeedbackProEffect
+  | CanvasBackgroundEffect | ParticleCloudEffect | ColorPaletteEffect | GrassFieldEffect | ArabesqueEffect | TextMakerEffect | LumaBandsEffect | ChromaBandsEffect | GlyphMapEffect | OutlineEffect | OpticalSensorEffect | RasterSynthEffect | TubeYokeEffect | CircuitBendEffect | BadAnalogEffect | DataMoshEffect | FeedbackProEffect | GeoLoomEffect | LatticeLoomEffect | HyperFoldEffect | PixelEcologyEffect | WaveTankEffect | TuringLabEffect | OpArtEngineEffect | TopoStreamEffect
   | ShapeGeneratorSource | VideoURLSource | VideoFileSource | WebcamCaptureSource | NoiseVideoSource | ColorNoiseSource
   | AudioInputSource | AudioFileSource | SystemAudioSource | ImageLoaderSource | ImageFileSource | ImageCueSource | TextCueSource;
 
@@ -1560,7 +1948,7 @@ export type EffectType =
   | 'KeyMixer' | 'VideoMath' | 'UVDisplace'
   | 'LogicGate' | 'TriggeredGate' | 'Pattern' | 'Kaleidoscope' | 'SignalMath' | 'SampleAndHold' | 'StepSequencer' | 'AudioSource' | 'Oscilloscope' | 'SpectralSplitter' | 'WaterfallSpectrogram' | 'PixelProcessor' | 'AudioTransformer' | 'AudioModulator' | 'AudioGate' | 'AudioToCV'
   | 'SpeechEnvelopeTracker' | 'VocalPitchTracker' | 'VowelFormantTracker' | 'SpokenWordVisualizer' | 'PoetrySequencer' | 'BlackoutPoetry'
-  | 'CanvasBackground' | 'ParticleCloud' | 'ColorPalette' | 'GrassField' | 'Arabesque' | 'TextMaker' | 'LumaBands' | 'ChromaBands' | 'GlyphMap' | 'Outline' | 'OpticalSensor' | 'RasterSynth' | 'TubeYoke' | 'CircuitBend' | 'BadAnalog' | 'DataMosh' | 'FeedbackPro'
+  | 'CanvasBackground' | 'ParticleCloud' | 'ColorPalette' | 'GrassField' | 'Arabesque' | 'TextMaker' | 'LumaBands' | 'ChromaBands' | 'GlyphMap' | 'Outline' | 'OpticalSensor' | 'RasterSynth' | 'TubeYoke' | 'CircuitBend' | 'BadAnalog' | 'DataMosh' | 'FeedbackPro' | 'GeoLoom' | 'LatticeLoom' | 'HyperFold' | 'PixelEcology' | 'WaveTank' | 'TuringLab' | 'OpArtEngine' | 'TopoStream'
   | 'ShapeGenerator' | 'VideoURL' | 'VideoFile' | 'WebcamCapture' | 'NoiseSource' | 'ColorNoise' | 'AudioInput' | 'AudioFile' | 'SystemAudio' | 'ImageLoader' | 'ImageFile' | 'ImageCue' | 'TextCue';
 
 export type GraphNode = AnyEffect;

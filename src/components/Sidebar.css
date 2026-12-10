@@ -339,24 +339,81 @@
 }
 
 /* ===== MODULE BANK ===== */
-.bank-master-browse-bar {
-  padding: 6px 8px 10px 8px;
+.bank-discovery-toolbar {
+  padding: 4px 6px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bank-search-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.bank-search-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.bank-search-icon {
+  position: absolute;
+  left: 7px;
+  font-size: 10px;
+  color: #666;
+  pointer-events: none;
+}
+
+.bank-search-input {
+  width: 100%;
+  background: #171717;
+  border: 1px solid #2e2e2e;
+  border-radius: 4px;
+  padding: 5px 22px 5px 22px;
+  font-size: 10.5px;
+  color: #eee;
+  outline: none;
+  font-family: inherit;
+}
+
+.bank-search-input:focus {
+  border-color: #00ffaa;
+}
+
+.bank-search-clear {
+  position: absolute;
+  right: 4px;
+  background: transparent;
+  border: none;
+  color: #777;
+  cursor: pointer;
+  font-size: 10px;
+  padding: 2px 4px;
+}
+
+.bank-search-clear:hover {
+  color: #fff;
 }
 
 .bank-browse-catalog-btn {
-  width: 100%;
   background: #1c1c1c;
   border: 1px solid #333;
   color: #00ffaa;
-  padding: 6px 10px;
-  font-size: 11px;
+  padding: 5px 8px;
+  font-size: 10px;
   font-weight: 600;
   border-radius: 4px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.15s ease;
   font-family: inherit;
 }
@@ -365,6 +422,81 @@
   background: #252525;
   border-color: #00ffaa;
   box-shadow: 0 0 10px rgba(0, 255, 170, 0.2);
+}
+
+.bank-discovery-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.015);
+  border: 1px solid #242424;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.bank-discovery-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  background: #151515;
+  border-bottom: 1px solid #222;
+  font-size: 10px;
+  color: #8b9bb4;
+}
+
+.bank-discovery-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.bank-meta-btn {
+  background: #1f1f1f;
+  border: 1px solid #333;
+  color: #cbd5e1;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.bank-meta-btn:hover {
+  border-color: #00ffaa;
+  color: #00ffaa;
+}
+
+.bank-icon-discovery {
+  position: relative;
+}
+
+.bank-icon-cat-dot {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.bank-icon-pin-btn {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  background: transparent;
+  border: none;
+  color: #555;
+  font-size: 10px;
+  line-height: 1;
+  padding: 1px 2px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.bank-icon-pin-btn:hover,
+.bank-icon-pin-btn.pinned {
+  opacity: 1;
+  color: #f5c518;
 }
 
 .bank-category {

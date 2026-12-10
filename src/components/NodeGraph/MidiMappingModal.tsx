@@ -34,6 +34,14 @@ const MODULE_PARAMS: Record<string, string[]> = {
   TubeYoke: ['ruttDepth', 'scanlineCount', 'beamThickness', 'beamIntensity', 'pitch', 'yaw', 'roll', 'zoom', 'yokeHSize', 'yokeVSize', 'yokeRotate', 'keystone', 'pincushion', 'coilCrosstalk', 'audioYokeH', 'audioYokeV', 'convergence', 'magnet1X', 'magnet1Y', 'magnet1Strength', 'magnet1Radius', 'magnet2X', 'magnet2Y', 'magnet2Strength', 'magnet2Radius', 'purityShift', 'degaussStrength'],
   CircuitBend: ['dirtyMix', 'syncFight', 'bDriftSpeed', 'diodeClip', 'voltageStarve', 'enhancerGain', 'cometSmear'],
   BadAnalog: ['curvature', 'vignette', 'scanlines', 'phosphorMask', 'chromaBleed', 'jitter', 'vhsTracking', 'headSwitching', 'humBar', 'noiseSnow', 'lumaSag', 'vectorGlow', 'vectorIntensity', 'persistence', 'interlaceBob', 'rfGhost'],
+  GeoLoom: ['seedCount', 'growthSpeed', 'branchProb', 'lineWidth', 'maxSegments', 'holdDuration', 'glow', 'junctionDots', 'negSpaceOpacity', 'negSpaceShift', 'audioSensitivity', 'videoBlend', 'videoBarrier'],
+  LatticeLoom: ['cellScale', 'gridAngle', 'rhombusSkew', 'sweepAngle', 'seedCount', 'growthSpeed', 'fillCap', 'holdDuration', 'lineWidth', 'glow', 'vertexDots', 'negSpaceOpacity', 'negSpaceShift', 'audioSensitivity', 'videoBlend'],
+  HyperFold: ['zoomSpeed', 'zoomScale', 'symmetryOrder', 'iterations', 'foldAngle', 'morph', 'warpAmount', 'rotationSpeed', 'tiltX', 'tiltY', 'depthFog', 'paletteShift', 'paletteCycles', 'edgeGlow', 'contrast', 'bgOpacity', 'videoMix', 'audioSensitivity'],
+  PixelEcology: ['simSpeed', 'seedDensity', 'emitIntensity', 'mutationRate', 'glow', 'reactionFlash', 'bgOpacity', 'videoMix', 'audioSensitivity'],
+  WaveTank: ['emitterCount', 'frequency', 'waveSpeed', 'damping', 'amplitude', 'phaseSpread', 'modeN', 'modeM', 'refraction', 'specular', 'paletteShift', 'bgOpacity', 'videoMix', 'audioSensitivity'],
+  TuringLab: ['feedRate', 'killRate', 'diffA', 'diffB', 'simSpeed', 'anisotropy', 'flowAngle', 'dualScale', 'relief', 'paletteShift', 'contrast', 'bgOpacity', 'videoMix', 'audioSensitivity'],
+  OpArtEngine: ['frequency', 'freqRatio', 'angleDeg', 'angleDelta', 'dutyCycle', 'edgeSoftness', 'warpAmount', 'warpFreq', 'driftSpeed', 'bgOpacity', 'videoMix', 'audioSensitivity'],
+  TopoStream: ['scale', 'curlStrength', 'octaves', 'flowSpeed', 'streamDensity', 'streamLength', 'contourLevels', 'lineWidth', 'contrast', 'bgOpacity', 'videoMix', 'audioSensitivity'],
   
   // Effects / Utilities / Modulators
   LFO: ['frequency', 'amplitude', 'offset', 'bipolar'],
